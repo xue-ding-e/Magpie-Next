@@ -17,32 +17,17 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/gwmw"
-	"github.com/yetone/magpie/internal/localdictionary"
 	"github.com/yetone/magpie/internal/pii"
 	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/settings"
 )
 
 // Masker masks as the settings say, read on each call.
-type Masker struct{ scoped *redact.Options }
-
-// NewRequest fixes one local dictionary generation and its resource budget for
-// every field of an outbound request, retaining the upstream route and actions.
-func (Masker) NewRequest(ctx context.Context) gwmw.Masker {
-	o := redact.DictionaryRequest(optionsCtx(ctx))
-	return Masker{scoped: &o}
-}
-
-func (m Masker) optionsCtx(ctx context.Context) redact.Options {
-	if m.scoped != nil {
-		return *m.scoped
-	}
-	return optionsCtx(ctx)
-}
+type Masker struct{}
 
 // Wanted says settings st ask for anything to be masked.
 func Wanted(st settings.Settings) bool {
-	return st.Redact || st.RedactPersonal || len(st.RedactWords) > 0 || localdictionary.Wanted()
+	return st.Redact || st.RedactPersonal || len(st.RedactWords) > 0
 }
 
 func options() redact.Options { return optionsCtx(context.Background()) }
@@ -67,17 +52,23 @@ func WithForced(ctx context.Context) context.Context {
 	return context.WithValue(ctx, forcedKey{}, true)
 }
 
+type unreadKey struct{}
+
+// WithUnread is ctx for masking a request whose texts the local model
+// didn't read in time are counted, and what counts them: the texts the
+// rules masked alone, which a request with the model on is told by
+// (plugins#1749). Nothing about how it is masked changes.
+func WithUnread(ctx context.Context) (context.Context, func() int) {
+	n := new(atomic.Int64)
+	return context.WithValue(ctx, unreadKey{}, n), func() int { return int(n.Load()) }
+}
+
 // optionsCtx is options with the model's wait ending with ctx, for the
 // route ctx has (WithRoute).
 func optionsCtx(ctx context.Context) redact.Options {
 	st := settings.Shared()
 	o := redact.Options{Secrets: st.Redact, Personal: st.RedactPersonal, Kinds: st.RedactKinds, Words: st.RedactWords, WordsAnyCase: st.RedactWordsAnyCase, WordsWhole: st.RedactWordsWhole, Rules: st.RedactRules,
 		Actions: st.RedactActions, Allow: st.RedactAllow, Shape: st.RedactShape}
-	dictionary, allowed, err := localdictionary.Matchers()
-	if err != nil {
-		panic(err)
-	} // gwmw.Safely blocks the send instead of skipping an unreadable local list.
-	o.Dictionary, o.AllowDictionary = dictionary, allowed
 	o.Route, _ = ctx.Value(routeKey{}).(string)
 	if forced, _ := ctx.Value(forcedKey{}).(bool); forced && !Wanted(st) {
 		o.Secrets, o.Personal = true, true
@@ -85,12 +76,16 @@ func optionsCtx(ctx context.Context) redact.Options {
 	}
 	if (st.Redact || st.RedactPersonal) && ModelWanted(st) {
 		// until the model is on disk the rules mask alone, and nothing is
-		// held back for a download (it is started here)
-		if m := picked(st); m.Installed() {
+		// held back for a download (it is started here); a plugin's model
+		// whose plugin is off or whose files are gone is the same, with
+		// nothing to download (Settings → Privacy says so)
+		m := picked(st)
+		if m.Installed() {
 			o.MinScore = pii.Threshold(st.RedactModelScore, m)
 			o.Model = model(ctx, m, o.MinScore, st.RedactModel)
+			o.ModelGeneration = m.Generation()
 			o.NamesByModel = m.ID() == pii.AstrLinkGuard
-		} else {
+		} else if m.ManagesWeights() {
 			fetch(m, st.RedactModel)
 		}
 	}
@@ -113,14 +108,7 @@ func ModelWanted(st settings.Settings) bool {
 }
 
 // onDisk says a local model is downloaded; a var for tests.
-var onDisk = func() bool {
-	for _, m := range pii.Models() {
-		if m.Installed() {
-			return true
-		}
-	}
-	return false
-}
+var onDisk = pii.ManagedModelInstalled
 
 // fetched is when fetch last started each model's download, by id, so a
 // failed one is tried again an hour later rather than on every request.
@@ -180,7 +168,7 @@ func toGuard() {
 	}
 	g := pii.Of(pii.AstrLinkGuard)
 	g.Download(func() {
-		if settings.Load().RedactModelName == "" && settings.UseRedactModel(pii.AstrLinkGuard) == nil {
+		if settings.Shared().RedactModelName == "" && settings.UseRedactModel(pii.AstrLinkGuard) == nil {
 			pii.Of(pii.PrivacyFilter).Stop()
 			g.Warm()
 		}
@@ -212,11 +200,38 @@ var defaultWait = 2 * time.Second
 // the same history, finds it. A var for tests.
 var strictWait = 15 * time.Second
 
+// behind is when a request last ran out its strictWait with text of its
+// own the model hadn't read (0: none since one was read in full). The
+// model is behind then, on a CPU too slow for what the agents send, and
+// every request waited all of strictWait for it: on Windows, with
+// AstrLink Guard turned on, each request sat 15s, one after another
+// (vsoullai on X, #4856). For behindAge after, or until a request is read
+// in full, a request waits defaultWait, as the model on by default does:
+// what it read is masked with its finds and the rest by the rules, so
+// nothing the rules mask goes as written, and what it reads meanwhile is
+// kept for the next turn.
+var behind atomic.Int64
+
+const behindAge = time.Minute
+
+// waitFor is how long a request waits for the model: strictWait when the
+// user turned it on, unless it is behind.
+func waitFor(strict bool) time.Duration {
+	if !strict {
+		return defaultWait
+	}
+	if t := behind.Load(); t != 0 && time.Since(time.Unix(0, t)) < behindAge {
+		return min(defaultWait, strictWait)
+	}
+	return strictWait
+}
+
 // model is the local model m (internal/pii) as redact's Model, keeping
 // what it is at least min sure of, waited for until ctx ends or the wait
 // runs out: defaultWait for the model on by default, strictWait for one
-// the user turned on (strict), from now. A wait that runs out, or a ctx
-// that ends, keeps what the model had read of the texts by then (a
+// the user turned on (strict) unless it is behind (waitFor), from now. A
+// wait that runs out, or a ctx that ends, keeps what the model had read
+// of the texts by then (a
 // pii.Partial), and the rules mask the rest alone. A model that fails
 // (didn't load, isn't on disk, held back after a failure) panics where
 // the user turned it on, and the request is held back (gwmw.Safely)
@@ -224,10 +239,7 @@ var strictWait = 15 * time.Second
 // model's, and it is broken, not busy. On by default, it finds nothing
 // then: the rules mask alone.
 func model(ctx context.Context, m pii.Model, min float64, strict bool) redact.Model {
-	wait := defaultWait
-	if strict {
-		wait = strictWait
-	}
+	wait := waitFor(strict)
 	by := time.Now().Add(wait)
 	return func(texts []string) [][]redact.Found {
 		if !strict {
@@ -241,6 +253,14 @@ func model(ctx context.Context, m pii.Model, min float64, strict bool) redact.Mo
 		switch {
 		case errors.As(err, &p):
 			notePartial(p, wait)
+			if n, _ := ctx.Value(unreadKey{}).(*atomic.Int64); n != nil && p.Missing > 0 {
+				n.Add(int64(p.Missing))
+			}
+			if strict && p.Missing > 0 && errors.Is(p.Err, context.DeadlineExceeded) {
+				// its own text wasn't read in time (not only a backlog
+				// sent before, nor a client that went away)
+				behind.Store(time.Now().UnixNano())
+			}
 			if len(got) != len(texts) {
 				got = make([][]redact.Found, len(texts))
 			}
@@ -248,6 +268,10 @@ func model(ctx context.Context, m pii.Model, min float64, strict bool) redact.Mo
 			panic(err)
 		case err != nil:
 			return make([][]redact.Found, len(texts))
+		default:
+			if strict {
+				behind.Store(0)
+			}
 		}
 		out := make([][]redact.Found, len(got))
 		for i, fs := range got {
@@ -348,17 +372,15 @@ func busy(st pii.Status) string {
 	return what
 }
 
-func (m Masker) JSON(body []byte) ([]byte, int) {
-	o := m.optionsCtx(context.Background())
-	if !o.Secrets && !o.Personal && len(o.Words) == 0 && o.Dictionary == nil {
+func (Masker) JSON(body []byte) ([]byte, int) {
+	o := options()
+	if !o.Secrets && !o.Personal && len(o.Words) == 0 {
 		return body, 0
 	}
 	return redact.MaskJSON(body, o)
 }
 
-func (m Masker) Text(s string) (string, int) {
-	return redact.Mask(s, m.optionsCtx(context.Background()))
-}
+func (Masker) Text(s string) (string, int) { return redact.Mask(s, options()) }
 
 // JSONHits is JSON, with what it masked (gwmw.Teller).
 func (m Masker) JSONHits(body []byte) ([]byte, []gwmw.Hit) {
@@ -367,9 +389,9 @@ func (m Masker) JSONHits(body []byte) ([]byte, []gwmw.Hit) {
 
 // JSONHitsContext is JSONHits, its wait for the model ending with ctx
 // (gwmw.ContextTeller).
-func (m Masker) JSONHitsContext(ctx context.Context, body []byte) ([]byte, []gwmw.Hit) {
-	o := m.optionsCtx(ctx)
-	if !o.Secrets && !o.Personal && len(o.Words) == 0 && o.Dictionary == nil {
+func (Masker) JSONHitsContext(ctx context.Context, body []byte) ([]byte, []gwmw.Hit) {
+	o := optionsCtx(ctx)
+	if !o.Secrets && !o.Personal && len(o.Words) == 0 {
 		return body, nil
 	}
 	var hits []gwmw.Hit
@@ -384,8 +406,8 @@ func (m Masker) TextHits(s string) (string, []gwmw.Hit) {
 }
 
 // TextHitsContext is TextHits, its wait for the model ending with ctx.
-func (m Masker) TextHitsContext(ctx context.Context, s string) (string, []gwmw.Hit) {
-	o := m.optionsCtx(ctx)
+func (Masker) TextHitsContext(ctx context.Context, s string) (string, []gwmw.Hit) {
+	o := optionsCtx(ctx)
 	var hits []gwmw.Hit
 	o.Seen = told(&hits)
 	out, _ := redact.Mask(s, o)
@@ -409,7 +431,7 @@ func told(hits *[]gwmw.Hit) func(redact.Hit) {
 // user can try it first.
 func Preview(s string) (out string, hits []gwmw.Hit, off bool) {
 	o := options()
-	if !o.Secrets && !o.Personal && len(o.Words) == 0 && o.Dictionary == nil {
+	if !o.Secrets && !o.Personal && len(o.Words) == 0 {
 		o.Secrets, o.Personal, off = true, true, true
 	}
 	o.Seen = told(&hits)

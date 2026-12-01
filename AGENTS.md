@@ -11,53 +11,6 @@ semantic change description, and review rules.
 
 Write and review changes against the [code standards](docs/code-standards.md).
 
-## Next builds and installation
-
-For upstream maintenance and Windows release delivery, follow the
-[Next release runbook](docs/upstream-tracking.md). Pin one batch, keep
-Git history linear, validate locally on the current OS, and use GitHub
-Actions for the release jobs and their platform checks.
-
-## Repository ownership and cleanup
-
-`origin` is our development and release repository,
-`xue-ding-e/Magpie-Next`. Its permanent development branch is `main`.
-`upstream` tracks `yetone/magpie` and supplies upstream changes for future
-Next batches. Fetch upstream references and pin the reviewed commit before
-bringing changes into Next. Keep Next's own features and fixes when updating
-the upstream baseline.
-
-Keep Git history linear. Never run `git merge`, use a pull that creates a
-merge commit, or use GitHub's merge-commit action. Integrate reviewed work
-with rebase, cherry-pick, or the runbook's single-parent upstream snapshot,
-then use an ordinary fast-forward push. Recheck the remote tip before
-publishing. A cleanup request does not authorize rewriting published history.
-
-Keep temporary local branches, origin branches and worktrees only while
-their work is needed. Before removing one, inspect its commits, staged and
-unstaged changes, untracked files and needed ignored files. Check actual
-content when work was rebased, ported or superseded on a newer upstream tree.
-For unfinished work, find the chats using that checkout, ask their authors
-to finish and commit, and wait for their handoff before removing it. Bring
-useful work into Next, verify its replacement when superseded, then remove
-the completed branches and worktrees. Close an obsolete PR after its work
-has been delivered. The primary checkout and upstream's own branches stay
-outside temporary-worktree and origin-branch cleanup.
-
-Follow the user's validation and delivery scope for each batch. When the
-user requests building and installing locally after a push without running
-tests or waiting for CI, perform that delivery and report what was checked.
-CI completion is required only when the requested outcome depends on it.
-
-Every source build of this fork, including plain `go build`, uses this fork's
-Next repository for updates. The distribution is defined unconditionally in
-[`distribution_next.go`](internal/update/distribution_next.go), independently
-of build tags, version labels and ambient feed variables. The [Makefile](Makefile)
-and [package workflow](.github/workflows/next-windows-package.yml) retain their
-explicit tags for packaging compatibility. After replacing a binary, verify
-its source identity and own-repository updater; see the
-[GUI shell update contract](docs/subsystems/gui-shell.md).
-
 ## Community PRs
 
 Before reviewing a community PR, read [contributors](docs/contributors.md):
@@ -124,11 +77,25 @@ Two cases decide it:
   nothing; a line over the Providers list says so, with why and a Move
   (`providers.unmoved`, `unmovedLine` in app.js). With no row of its own,
   the Add sheet leaves it to the Plugins page (`unusedSub`). Every
-  subscription in the table above is retired (10-17) except Antigravity,
-  which is moved but whose built-in code is still there until every
-  account has gone over (11-10); gates ask `provider.PluginServes(id)`
-  (moved or retired). Gemini CLI (`gemini`) and the agy agent stay built
-  in.
+  subscription in the table above is retired (10-17; Antigravity 11-15);
+  gates ask `provider.PluginServes(id)` (moved or retired). Gemini CLI
+  (`gemini`) and the agy agent stay built in.
+- **Antigravity's plugin is withdrawn for anyone new** (the owner, 11-15:
+  正在使用的继续正常，加个提示，新用户不让下载): Google bans accounts it
+  sees on Code Assist through Antigravity's own client. The built-in's code
+  is still in the tree, but `googleLogins` lists nothing once the plugin
+  serves it, so it asks Google for nothing; the mover reads
+  `googleSavedLogins`. The plugin (0.2.1, the mover's min) serves as
+  before for whoever has it, and the Providers page tells them the risk
+  and points to Antigravity (local agy CLI),
+  `@magpie-community/opencode-agy-cli-auth`, which runs the user's own agy
+  over ACP (`withdrawn` in `/api/providers`). `plugin.Add` turns it away
+  for anyone who doesn't have it listed (`plugin.RefuseWithdrawn`); the
+  mover installs it for the user's own accounts under
+  `plugin.KeepWithdrawn`, and it left the registry. Don't offer it to
+  anyone new. The built-in route's tests serve it again through
+  `provider.AntigravityBuiltinForTest()` until its code is taken out
+  (#6723).
 
 The plugin does everything: sign-in, refresh, models, requests, usage and
 errors. It runs in the plugin host (`internal/plugin`). The built-ins'
@@ -148,7 +115,8 @@ plugin:
    (`packages/<name>`, provider id = the built-in's id; checked out locally
    at `~/workspace/projects/magpie-commuity-plugins`). Publish a new version.
 3. Raise the mover's `min` to that version. `keepMovedCurrent` then updates
-   every moved user's plugin.
+   every moved user's plugin. Replace the comment beside `min` with what
+   that version brings; don't prepend to the old one.
 
 This magpie-side code still runs for moved subscriptions:
 

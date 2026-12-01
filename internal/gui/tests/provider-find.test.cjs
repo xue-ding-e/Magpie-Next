@@ -54,7 +54,6 @@ function fixture(lang) {
   const route = async (route) => {
     const request = route.request(), url = new URL(request.url());
     const json = (data) => route.fulfill({ json: data });
-    if (route.request().method() === "POST" && ["/api/window/titlebar", "/api/update/using"].includes(url.pathname)) return json({});
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json(state);
@@ -64,8 +63,8 @@ function fixture(lang) {
       providers.providers = order.map((id) => providers.providers.find((p) => p.id === id));
       return json(providers);
     }
-    // the window saying it is in use (update/using) is not the page's doing
-    if (request.method() !== "GET" && url.pathname !== "/api/update/using") posted.push(url.pathname);
+    // the window saying it is in use (update/using), or that it went from view (page-away), is not the page's doing
+    if (request.method() !== "GET" && url.pathname !== "/api/update/using" && url.pathname !== "/api/page-away") posted.push(url.pathname);
     if (url.pathname === "/api/providers") return json(providers);
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });

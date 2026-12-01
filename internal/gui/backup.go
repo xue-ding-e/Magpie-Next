@@ -15,6 +15,7 @@ import (
 	"github.com/yetone/magpie/internal/backup"
 	"github.com/yetone/magpie/internal/davsync"
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 )
@@ -28,7 +29,11 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 			Keys    bool
 			Library *bool // nil is yes
 			Memory  *bool // nil is yes
+			Usage   *bool // nil is yes: the usage history
 			SignIns bool  // the subscriptions' and plugins' sign-ins too
+			// AgentFiles: the agents' own settings too (Claude Code's
+			// settings.json, Codex's config.toml, Pi's settings.json)
+			AgentFiles bool
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
@@ -45,11 +50,20 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		if in.Memory != nil && !*in.Memory {
 			b.Memory = nil
 		}
+		if in.Usage == nil || *in.Usage {
+			if err := backup.WithUsage(&b); err != nil {
+				fail(rw, fmt.Errorf("the usage history couldn't be read, so no backup was made: %w", err))
+				return
+			}
+		}
 		if in.SignIns {
 			if err := backup.WithSignIns(&b); err != nil {
 				fail(rw, fmt.Errorf("the sign-ins couldn't be read, so no backup was made: %w", err))
 				return
 			}
+		}
+		if in.AgentFiles {
+			backup.WithAgentFiles(&b)
 		}
 		data, err := backup.Seal(b, in.Pass)
 		if err != nil {
@@ -70,7 +84,7 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		}
 		os.Chmod(name, 0o600)
 		_ = w.OpenFolder(dir) // saved either way; the path is in the answer
-		writeJSON(rw, map[string]any{"path": tilde(name), "providers": len(b.Providers), "profiles": len(b.Profiles), "agents": len(b.Agents), "library": b.Library != nil, "signIns": signInCount(b.SignIns)})
+		writeJSON(rw, map[string]any{"path": tilde(name), "providers": len(b.Providers), "profiles": len(b.Profiles), "agents": len(b.Agents), "library": b.Library != nil, "signIns": signInCount(b.SignIns), "usage": usageCount(b.Usage), "agentFiles": agentFileCount(b.AgentFiles)})
 	})
 	mux.HandleFunc("POST /api/backup/import", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -79,7 +93,11 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 			Agents  bool
 			Library *bool // nil is yes
 			Memory  *bool // nil is yes: merged with the memories here
+			Usage   *bool // nil is yes: merged with the usage history here
 			SignIns *bool // nil is yes: the backup's sign-ins, when it has them
+			// AgentFiles: nil is yes, the agents' own settings when the
+			// backup has them
+			AgentFiles *bool
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
@@ -100,6 +118,8 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		parts.Library = in.Library == nil || *in.Library
 		parts.Memory = in.Memory == nil || *in.Memory
 		parts.SignIns = in.SignIns == nil || *in.SignIns
+		parts.Usage = in.Usage == nil || *in.Usage
+		parts.AgentFiles = in.AgentFiles == nil || *in.AgentFiles
 		res, err := backup.Restore(b, parts)
 		if err != nil {
 			fail(rw, err)
@@ -374,4 +394,26 @@ func signInCount(s *provider.SignIns) int {
 		return 0
 	}
 	return len(s.Logins) + len(s.Plugins)
+}
+
+// usageCount is how many calls a backup's usage history holds.
+func usageCount(u *backup.Usage) int {
+	if u == nil {
+		return 0
+	}
+	return u.Calls
+}
+
+// agentFileCount is how many agents' own settings a backup holds.
+func agentFileCount(fs *[]library.AgentFile) int {
+	if fs == nil {
+		return 0
+	}
+	n := 0
+	for _, f := range *fs {
+		if !f.Unread {
+			n++
+		}
+	}
+	return n
 }

@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,15 +20,12 @@ import (
 // signatures go: the first turn answers with a call it signed, in
 // extra_content, and a request that sends a call back checks the first
 // call of each assistant turn has a signature, as Google does (#687).
-func geminiSigUpstream(t *testing.T, sig string, stream bool) (*httptest.Server, func() map[string]any) {
-	var mu sync.Mutex
+func geminiSigUpstream(t *testing.T, sig string, stream bool) (*httptest.Server, *[]map[string]any) {
 	var bodies []map[string]any
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
 		json.NewDecoder(r.Body).Decode(&b)
-		mu.Lock()
 		bodies = append(bodies, b)
-		mu.Unlock()
 		msgs, _ := b["messages"].([]any)
 		answered := false
 		for _, m := range msgs {
@@ -61,14 +58,7 @@ func geminiSigUpstream(t *testing.T, sig string, stream bool) (*httptest.Server,
 		sigReply(w, stream, map[string]any{"role": "assistant", "tool_calls": []any{call}}, "tool_calls")
 	}))
 	t.Cleanup(up.Close)
-	return up, func() map[string]any {
-		mu.Lock()
-		defer mu.Unlock()
-		if len(bodies) == 0 {
-			t.Fatal("the upstream did not receive a request")
-		}
-		return bodies[len(bodies)-1]
-	}
+	return up, &bodies
 }
 
 func sigReply(w http.ResponseWriter, stream bool, msg map[string]any, finish string) {
@@ -137,24 +127,133 @@ func TestGeminiThoughtSignatureThroughPi(t *testing.T) {
 			}
 			id := first[i+len(`"id":"`):]
 			id = id[:strings.IndexByte(id, '"')]
-			// Pi's next request: the call as it kept it, no extra_content
+			// Pi's next request: the call as it kept it, no extra_content,
+			// and an earlier turn's text signature that a translated reply
+			// gave it in reasoning_details (textSigDetail), which goes to
+			// Google's OpenAI-compatible API as nothing at all
+			carried, _ := json.Marshal([]any{textSigDetail("dGV4dC1zaWduYXR1cmU=", 0)})
 			second := `{"model":"google/gemini-3.8-flash","stream":true,"reasoning_effort":"high","messages":[
 				{"role":"user","content":"list files"},
-				{"role":"assistant","content":null,"tool_calls":[{"id":"` + id + `","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]},
+				{"role":"assistant","content":null,"reasoning_details":` + string(carried) + `,"tool_calls":[{"id":"` + id + `","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]},
 				{"role":"tool","tool_call_id":"` + id + `","content":"a.txt"}],
 				"tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}]}`
 			out := sigPost(t, s, "/v1/chat/completions", second)
 			if !strings.Contains(out, "done") {
 				t.Fatalf("the second turn: %s", out)
 			}
-			sent := bodies()
+			sent := (*bodies)[len(*bodies)-1]
 			msgs := sent["messages"].([]any)
 			call := msgs[1].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
 			got := call["extra_content"].(map[string]any)["google"].(map[string]any)["thought_signature"]
 			if got != sig || call["id"] != "function-call-7" || msgs[2].(map[string]any)["tool_call_id"] != "function-call-7" {
 				t.Fatalf("Gemini was sent the call %v and the result for %v", call, msgs[2].(map[string]any)["tool_call_id"])
 			}
+			if d, ok := msgs[1].(map[string]any)["reasoning_details"]; ok {
+				t.Fatalf("Gemini was sent magpie's reasoning_details %v", d)
+			}
 		})
+	}
+}
+
+// vertexThoughtSig is the signature on vertexThought's text.
+const vertexThoughtSig = "AY89a18F86qTRNOglIpYqN/kZnCtY22JzpO9qF7Q27EsQ3bPInT9r2XEy8I6A9+V"
+
+// Pi on Vertex AI (XYenon, #3282): pi, mu and stepcode reach Gemini over
+// chat completions, which magpie translates. Gemini's signature on its
+// answer's text reaches Pi in reasoning_details, Pi sends it back with
+// the turn as openai-completions does, and Vertex AI is sent it on that
+// text. When the group moves on to AI Studio's OpenAI-compatible API,
+// which the request is relayed to as it is, magpie's entry goes with it
+// to nobody.
+func TestGeminiTextSignatureThroughPi(t *testing.T) {
+	limited := false
+	v := &vertexUp{reply: func(n int, body map[string]any) (int, string) {
+		if limited {
+			return http.StatusTooManyRequests, `{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED"}}`
+		}
+		return http.StatusOK, vertexThought
+	}}
+	vertexServe(t, v, vertexLevels)
+	up, bodies := geminiSigUpstream(t, "c2lnbmF0dXJlLW9uZQ==", true)
+	if err := provider.Save(provider.Provider{ID: "google", Name: "Google Gemini", Key: "k", Models: []string{"gemini-3.8-flash"}, Chat: up.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{Name: "G", Routing: provider.Ordered,
+		Members: []string{"google-vertex/gemini-3.8-flash", "google/gemini-3.8-flash"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	const ask = `{"role":"user","content":"Is 391 prime? Answer in one short sentence."}`
+	var next string
+	for _, stream := range []bool{true, false} {
+		code, out := postAs(t, s, "", `{"model":"group/g","stream":`+strconv.FormatBool(stream)+`,"reasoning_effort":"medium","messages":[`+ask+`]}`)
+		if code != http.StatusOK {
+			t.Fatalf("stream=%v turn 1: %d %s", stream, code, out)
+		}
+		var msgs []map[string]any
+		if stream {
+			msgs = sseData(t, []byte(out))
+		} else {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(out), &m); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			msgs = []map[string]any{m}
+		}
+		// what Pi keeps of the reply: the text, and reasoning_details
+		// in place of the reasoning it sends back no more
+		var text strings.Builder
+		var details []any
+		for _, m := range msgs {
+			choices, _ := m["choices"].([]any)
+			for _, c := range choices {
+				for _, k := range []string{"delta", "message"} {
+					msg, _ := c.(map[string]any)[k].(map[string]any)
+					if piece, ok := msg["content"].(string); ok {
+						text.WriteString(piece)
+					}
+					list, _ := msg["reasoning_details"].([]any)
+					details = append(details, list...)
+				}
+			}
+		}
+		if len(details) != 1 || strings.Contains(out, vertexThoughtSig) || !strings.Contains(text.String(), "391 is not prime") {
+			t.Fatalf("stream=%v turn 1: text %q, reasoning_details %v:\n%s", stream, text.String(), details, out)
+		}
+		kept, _ := json.Marshal(details)
+		next = `{"model":"group/g","stream":true,"reasoning_effort":"medium","messages":[` + ask + `,
+			{"role":"assistant","content":` + strconvQuote(text.String()) + `,"reasoning_details":` + string(kept) + `},
+			{"role":"user","content":"And 393?"}]}`
+		if code, out := postAs(t, s, "", next); code != http.StatusOK {
+			t.Fatalf("stream=%v turn 2: %d %s", stream, code, out)
+		}
+		contents := v.last(t).body["contents"].([]any)
+		var signed []any
+		for _, p := range contents[1].(map[string]any)["parts"].([]any) {
+			p := p.(map[string]any)
+			if p["thought"] == true {
+				continue
+			}
+			signed = append(signed, p["thoughtSignature"])
+		}
+		if len(signed) != 1 || signed[0] != vertexThoughtSig {
+			t.Fatalf("stream=%v turn 2: Vertex AI was sent the model turn %v", stream, contents[1])
+		}
+
+	}
+
+	// Vertex AI out of quota: the same turn relayed to AI Studio
+	limited = true
+	if code, out := postAs(t, s, "", next); code != http.StatusOK {
+		t.Fatalf("turn 3: %d %s", code, out)
+	}
+	if len(*bodies) != 1 {
+		t.Fatalf("turn 3: AI Studio was asked %d times", len(*bodies))
+	}
+	sent, _ := json.Marshal((*bodies)[0])
+	if strings.Contains(string(sent), sigMark) || strings.Contains(string(sent), "reasoning_details") || strings.Contains(string(sent), vertexThoughtSig) ||
+		!strings.Contains(string(sent), "391 is not prime") {
+		t.Fatalf("turn 3: AI Studio was sent %s", sent)
 	}
 }
 
@@ -187,7 +286,7 @@ func TestGeminiThoughtSignatureThroughAnthropic(t *testing.T) {
 		{"role":"assistant","content":[{"type":"tool_use","id":"`+id+`","name":"bash","input":{"command":"ls"}}]},
 		{"role":"user","content":[{"type":"tool_result","tool_use_id":"`+id+`","content":"a.txt"}]}],
 		"tools":[{"name":"bash","input_schema":{"type":"object"}}]}`)
-	sent := bodies()
+	sent := (*bodies)[len(*bodies)-1]
 	msgs := sent["messages"].([]any)
 	var call, result map[string]any
 	for _, m := range msgs {
@@ -427,7 +526,7 @@ func TestFortyCharacterIDThroughGateway(t *testing.T) {
 		if !strings.Contains(out, "done") {
 			t.Fatalf("kept %d, the second turn: %s", c.keep, out)
 		}
-		msgs := bodies()["messages"].([]any)
+		msgs := (*bodies)[len(*bodies)-1]["messages"].([]any)
 		call := msgs[1].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
 		if got := call["extra_content"].(map[string]any)["google"].(map[string]any)["thought_signature"]; got != c.want {
 			t.Fatalf("kept %d: Gemini was sent the call %v", c.keep, call)

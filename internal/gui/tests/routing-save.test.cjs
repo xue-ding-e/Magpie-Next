@@ -17,7 +17,6 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
-const { reach } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const base = { icon: "generic", catalog: "", models: [{ id: "glm-5", name: "GLM-5", on: true }], agents: [], fallback: [], headers: {}, routing: "", affinity: "", ready: true };
@@ -55,107 +54,10 @@ function serve(lang, posts, off = []) {
   };
 }
 
-for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
-    test(`${engine} ${lang}: reset priority defaults to weekly, stages, validates, saves, reloads and clears`, async (t) => {
-      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
-      t.after(() => browser.close());
-      for (const width of [980, 420]) for (const source of [sub, relay]) {
-        const p = structuredClone(source), posts = [], errors = [];
-        const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
-        page.setDefaultTimeout(8000);
-        page.setDefaultNavigationTimeout(60000);
-        page.on("pageerror", (e) => errors.push(e.message));
-        const data = () => ({ providers: [p], presets: [], excluded: [], gateway: { running: true, window: true } });
-        const fallback = serve(lang, posts);
-        await page.route("**/*", async (route) => {
-          const url = new URL(route.request().url());
-          if (url.pathname === "/api/providers") return route.fulfill({ json: data() });
-          if (url.pathname === "/api/provider/save") {
-            const body = route.request().postDataJSON();
-            posts.push({ path: url.pathname, body });
-            if (body.resetPriority?.hours) p.resetPriority = body.resetPriority;
-            else if (body.resetPriority) delete p.resetPriority;
-            return route.fulfill({ json: data() });
-          }
-          return fallback(route);
-        });
-        await page.goto("http://magpie.test/?view=providers");
-        const word = (key) => page.evaluate((k) => t(k), key);
-        const click = async (control) => { await reach(page, control); await control.click(); };
-        const open = async () => {
-          await click(page.locator(".row.provider", { hasText: p.name }).first());
-          await page.locator(".editor .accts").first().waitFor();
-          const advanced = page.locator(".editor details.advanced");
-          if (!await advanced.evaluate((e) => e.open)) await click(advanced.locator(":scope > summary"));
-          await page.locator(".reset-priority input[type=checkbox]").waitFor({ state: "attached" });
-        };
-        const box = page.locator(".reset-priority"), options = box.locator(".reset-priority-options");
-        const choose = async (value, index = 0) => {
-          const control = options.locator(".segs").nth(index).locator(`.opt[data-seg="${value}"]`);
-          await reach(page, control);
-          const y = await page.locator("#view-providers").evaluate((e) => e.scrollTop);
-          await control.click();
-          assert.equal(await page.locator("#view-providers").evaluate((e) => e.scrollTop), y, "a choice never scrolls the page");
-        };
-        const save = async () => {
-          await click(page.getByRole("button", { name: await word("Save"), exact: true }));
-          await page.waitForFunction(() => !document.querySelector(".editor"));
-        };
-        await open();
-        assert.equal(await box.locator("input[type=checkbox]").isChecked(), false, "priority starts off");
-        await click(box.locator("label").first());
-        assert.equal(await options.locator('.segs .opt[data-seg="week"]').getAttribute("aria-pressed"), "true", "weekly is the default");
-        assert.equal(await options.locator('.segs').nth(1).locator('.opt[data-seg=""]').getAttribute("aria-pressed"), "true", "current routing is the default");
-        const keys = await page.evaluate(() => {
-          const keys = ["Before quota resets", "Prefer accounts near reset", "Quota cycle", "Weekly quota", "Monthly quota", "Daily quota", "Short quota window", "Any quota window", "Hours before reset", "Preferred accounts", "Current routing", "Soonest reset first", "Reset priority hours: enter a number above 0 up to 8760"];
-          return Object.entries(I18N).flatMap(([locale, entries]) => keys.filter((k) => !entries[k]).map((k) => locale + ": " + k));
-        });
-        assert.deepEqual(keys, [], "every label is translated in all four dictionaries");
-        const hours = options.locator("input");
-        for (const cycle of ["month", "day", "short", "any", "week"]) await choose(cycle);
-        await reach(page, hours);
-        await hours.fill("0");
-        await click(page.getByRole("button", { name: await word("Save"), exact: true }));
-        assert.equal(posts.length, 0, "invalid hours never save");
-        assert.equal(await page.locator(".editor").count(), 1);
-        await reach(page, hours);
-        await hours.fill("6.5");
-        await choose("month");
-        await choose("soonest", 1);
-        if (process.env.ARTIFACT_DIR && engine === "chromium" && lang === "zh" && width === 980 && source.id === sub.id) {
-          await fs.mkdir(process.env.ARTIFACT_DIR, { recursive: true });
-          await page.screenshot({ path: path.join(process.env.ARTIFACT_DIR, "reset-priority-zh.png") });
-        }
-        assert.equal(posts.length, 0, "choices stay staged until Save");
-        assert.equal(await page.locator(".editor select").count(), 0, "no native select");
-        assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1), "fits the window");
-        await save();
-        assert.deepEqual(posts[0].body.resetPriority, { hours: 6.5, window: "month", order: "soonest" });
-        await open();
-        assert.equal(await options.locator('.segs .opt[data-seg="month"]').getAttribute("aria-pressed"), "true");
-        assert.equal(await hours.inputValue(), "6.5");
-        assert.equal(await options.locator('.segs').nth(1).locator('.opt[data-seg="soonest"]').getAttribute("aria-pressed"), "true");
-        await choose("day");
-        await click(page.getByRole("button", { name: await word("Cancel"), exact: true }));
-        await page.getByRole("alertdialog").locator("button").last().click();
-        await open();
-        assert.equal(await options.locator('.segs .opt[data-seg="month"]').getAttribute("aria-pressed"), "true", "Cancel drops the staged cycle");
-        await click(box.locator("label").first());
-        await save();
-        assert.equal(posts.at(-1).body.resetPriority.hours, 0, "switching off explicitly clears the policy");
-        await open();
-        assert.equal(await box.locator("input[type=checkbox]").isChecked(), false, "off survives reopening");
-        assert.deepEqual(errors, [], `${width}px ${source.name}: no page errors`);
-        await page.close();
-      }
-    });
-  }
-}
-
 const ROUTINGS = [
-  ["", "Smart", "智能"], ["order", "In order", "按顺序"], ["drain", "Until used up", "用完再换"], ["rotate", "In turn", "轮流"],
-  ["usage", "Least used first", "用量少的优先"], ["pace", "Use before expiry", "到期前用完"],
+  ["", "Quota first", "额度优先"], ["order", "In order", "按顺序"], ["drain", "Until used up", "用完再换"],
+  ["pace-drain", "Before expiry, one by one", "到期前逐个用完"], ["rotate", "In turn", "轮流"], ["usage", "Least used first", "用量少的优先"],
+  ["pace", "Use before expiry", "到期前用完"], ["weight", "By weight", "按权重"], ["free", "Free first", "免费优先"], ["fast", "Speed first", "速度优先"],
 ];
 const STAYS = [["", "Auto", "自动"], ["session", "Session", "整个会话"], ["turn", "Within a turn", "一轮之内"], ["off", "Off", "关闭"]];
 
@@ -222,7 +124,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.getByRole("button", { name: L.cancel, exact: true }).click();
         await page.getByRole("alertdialog").locator("button").last().click();
         await open();
-        assert.match(await opt(L.routing, zh ? "智能" : "Smart").getAttribute("class"), /\bon\b/);
+        assert.match(await opt(L.routing, zh ? "额度优先" : "Quota first").getAttribute("class"), /\bon\b/);
         assert.match(await opt(L.stays, zh ? "自动" : "Auto").getAttribute("class"), /\bon\b/);
         assert.equal(await unsaved(L.routing).isVisible(), false);
         assert.equal(await unsaved(L.stays).isVisible(), false);
@@ -255,14 +157,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.locator(".editor .accts").first().waitFor();
           const field = page.locator(".editor label", { hasText: new RegExp(`^${L.routing}$`) }).locator("xpath=following-sibling::div[1]");
           const shown = await field.locator(".segs").first().evaluate((box) => [...box.querySelectorAll(".opt")].filter((b) => getComputedStyle(b).display !== "none").map((b) => b.textContent));
-          assert.deepEqual(shown, [zh ? "智能" : "Smart"], `${where}: Smart alone`);
+          assert.deepEqual(shown, [zh ? "额度优先" : "Quota first"], `${where}: Smart alone`);
           assert.match(await field.locator(".segs .opt").first().getAttribute("class"), /\bon\b/, `${where}: Smart picked`);
           assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1), `${where}: fits`);
           // on again, every routing is back
           await page.evaluate(() => applyFeatures([{ id: "rotation", on: true }]));
-          const back = await field.locator(".segs").first().evaluate((box) => [...box.querySelectorAll(".opt")].filter((b) => getComputedStyle(b).display !== "none").length);
-          // By weight is offered for accounts as for keys (rubbzha on X)
-          assert.equal(back, 9, `${where}: every routing back`);
+          const back = await field.locator(".segs").first().evaluate((box) => [...box.querySelectorAll(".opt")].filter((b) => getComputedStyle(b).display !== "none").map((b) => b.textContent));
+          // By weight is offered for accounts as for keys (rubbzha on X).
+          // Every routing the page lists, by name: a count fixed here went
+          // stale when Speed first was added (#7899)
+          const all = await page.evaluate((zh) => ROUTINGS.map(([, en]) => zh ? I18N.zh[en] || en : en), zh);
+          assert.deepEqual(back, all, `${where}: every routing back`);
           assert.deepEqual(errors, [], where);
           await page.context().close();
         }

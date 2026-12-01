@@ -1,12 +1,15 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
 	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -241,19 +244,112 @@ func prevRoute(p provider.Provider) string {
 // prevKeeps is whether p keeps the responses it gives and takes
 // previous_response_id: OpenAI's API and Azure OpenAI, and Ark's own
 // /api/v3 (tried with a real key on 10-29: a stored response's word came
-// back after its id, and an unknown id is a 400 PreviousResponseNotFound).
-// A subscription's or a plugin's account is never asked so.
+// back after its id, and an unknown id is a 400 PreviousResponseNotFound);
+// and a relay (prevRelay) until it answers a delta not as one. A
+// subscription's or a plugin's account is never asked so.
 var prevKeptBy = prevKeeps
 
 func prevKeeps(p provider.Provider) bool {
 	if p.Account != nil || p.PluginProvider() != "" {
 		return false
 	}
+	return prevVendorKeeps(p) || prevRelay(p) && !prevDeltaLapsed(prevRoute(p))
+}
+
+func prevVendorKeeps(p provider.Provider) bool {
 	host := p.VendorHost()
 	if host == "api.openai.com" || p.IsAzure() {
 		return true
 	}
 	return host == "ark.cn-beijing.volces.com" && strings.Contains(p.Base(provider.Responses), "/api/v3")
+}
+
+// prevRelay is a key's Responses provider that isn't a vendor known to
+// keep responses (prevVendorKeeps) or another magpie (remote_delta.go):
+// a relay, which may pass previous_response_id on to an upstream that
+// keeps it, or drop it. DeepSeek's Responses API drops it (tried 11-21):
+// the reply to the new input alone has lost the conversation, with a 200,
+// a made-up id's too. So a relay's delta is handed on only once its reply
+// names the response it was sent after (prevEchoed), as OpenAI's does;
+// one that doesn't, or turns the field away (prevRefused), is sent each
+// turn whole for prevDeltaLapse.
+func prevRelay(p provider.Provider) bool {
+	return p.Account == nil && p.PluginProvider() == "" && !p.IsRemoteMagpie() && !prevVendorKeeps(p)
+}
+
+// prevDeltaLapse is how long a relay that answered a delta not as one is
+// sent whole.
+var prevDeltaLapse = 24 * time.Hour
+
+var (
+	prevNoDeltaMu sync.Mutex
+	// prevNoDelta is until when a relay's route (prevRoute) is sent
+	// whole
+	prevNoDelta = map[string]time.Time{}
+)
+
+func prevDeltaIgnored(p provider.Provider, why string) {
+	route := prevRoute(p)
+	prevNoDeltaMu.Lock()
+	_, was := prevNoDelta[route]
+	prevNoDelta[route] = time.Now().Add(prevDeltaLapse)
+	prevNoDeltaMu.Unlock()
+	if !was {
+		log.Printf("gateway: %s %s after previous_response_id; its turns go whole for %s", p.Name, why, prevDeltaLapse)
+	}
+}
+
+func prevDeltaLapsed(route string) bool {
+	prevNoDeltaMu.Lock()
+	defer prevNoDeltaMu.Unlock()
+	until, ok := prevNoDelta[route]
+	if ok && time.Now().After(until) {
+		delete(prevNoDelta, route)
+		return false
+	}
+	return ok
+}
+
+// prevEchoHead bounds what of a streamed reply is read for its
+// response.created.
+const prevEchoHead = 256 << 10
+
+// prevEchoed reads the head of res, a relay's 200 to a turn sent after
+// the response id, for whether it says it followed that one: a stream's
+// response.created, or a whole body, names it as previous_response_id.
+// What was read is put back in front of res.Body.
+func prevEchoed(res *http.Response, id string) bool {
+	var head bytes.Buffer
+	stream := strings.Contains(res.Header.Get("Content-Type"), "event-stream")
+	limit := int64(prevEchoHead)
+	if !stream {
+		limit = prevReplyMax
+	}
+	br := bufio.NewReader(io.TeeReader(io.LimitReader(res.Body, limit), &head))
+	ok := false
+	if stream {
+		for {
+			line, err := br.ReadBytes('\n')
+			if data, has := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); has {
+				if v := topGet(data, "type").String(); v != "codex.rate_limits" && v != "codex.response.metadata" {
+					ok = v == "response.created" && topGet(data, "response").Get("previous_response_id").String() == id
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+	} else {
+		b, err := io.ReadAll(br)
+		ok = err == nil && int64(len(b)) < limit && topGet(b, "previous_response_id").String() == id
+	}
+	rest := res.Body
+	res.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head.Bytes()), rest), rest}
+	return ok
 }
 
 // prevAsk is what serveAgent made of a request's previous_response_id,
@@ -267,6 +363,10 @@ type prevAsk struct {
 	upstreamID   string // the id the provider that answered it keeps it under
 	route        string
 	made         string // the route whose reply the named response was
+	// the client replayed the conversation whole itself (store false, no
+	// previous_response_id), so nothing of it is magpie's to take back;
+	// a cross-resource refusal of an id it echoes is still recoverable
+	clientWhole bool
 	// which try answered: its route if it was relayed to a provider
 	// that keeps what it is sent, empty otherwise; and by, its route
 	// for any relayed try
@@ -286,6 +386,14 @@ func prevAskOf(ctx context.Context) *prevAsk {
 func prevHeld(r *http.Request) bool {
 	a := prevAskOf(r.Context())
 	return a != nil && a.known
+}
+
+// prevClientWhole is whether the client replayed the conversation whole
+// itself (store false, no previous_response_id), nothing of it magpie's
+// to take back.
+func prevClientWhole(r *http.Request) bool {
+	a := prevAskOf(r.Context())
+	return a != nil && a.clientWhole
 }
 
 // prevLost is the id a request named that magpie doesn't hold, which a
@@ -361,6 +469,15 @@ func previousResponse(w http.ResponseWriter, r *http.Request, from provider.Prot
 	}
 	var store bool
 	if json.Unmarshal(q["store"], &store) == nil && !store && !keepsTurnFor(r) {
+		// a client replaying its whole conversation itself (Codex's
+		// store-off history) echoes ids the upstream handed out for
+		// earlier turns: a cross-resource refusal of one is still
+		// recoverable without a store (#6320), so the ask goes along
+		// marked, never recorded
+		if !ask.known && clientWholeHistory(fresh) {
+			ask.clientWhole = true
+			r = r.WithContext(context.WithValue(r.Context(), prevAskKey{}, ask))
+		}
 		return w, r, body, nothing // the client asked that nothing be kept
 	}
 	if keepsTurnFor(r) {
@@ -431,6 +548,33 @@ func prevInput(raw json.RawMessage) (all, fresh []json.RawMessage) {
 		items = []json.RawMessage{}
 	}
 	return items, items
+}
+
+// clientWholeHistory is whether an input reads as a conversation the
+// client brought back whole: more than one item, and one before the last
+// naming an id that may go without one, or a reasoning's — ids the
+// upstream handed out for earlier turns, echoed back with the history.
+// One item with an id alone is the client's own new input, and goes as it
+// came (#6320, TestPreviousResponseOtherResourceWholeSentWithoutIDs).
+func clientWholeHistory(fresh []json.RawMessage) bool {
+	if len(fresh) < 2 {
+		return false
+	}
+	for _, raw := range fresh[:len(fresh)-1] {
+		var it map[string]json.RawMessage
+		if json.Unmarshal(raw, &it) != nil {
+			continue
+		}
+		if _, has := it["id"]; !has {
+			continue
+		}
+		var typ string
+		json.Unmarshal(it["type"], &typ)
+		if typ == "reasoning" || idOptional[typ] {
+			return true
+		}
+	}
+	return false
 }
 
 // prevReply is a Responses reply's id and output items, a stream's or a
@@ -549,20 +693,21 @@ func prevForeign(status int, b []byte) bool {
 // whole, with the items it brought back no longer naming what the
 // upstream that made them keeps them under, when they go to another
 // provider or key than the one whose reply they were (or always, when
-// force: one upstream said they are another resource's). An item that
-// can go without its id (idOptional) goes without it, its text and
-// call_id kept; reasoning keeps its place only with its encrypted_content,
-// as Codex sends it, since what it held lives only where it was made. Any
-// other kind, and the client's own new input, stay as they were. A body
-// whose items the tries changed in number is left as it is, as prevDelta
-// leaves it.
+// force: one upstream said they are another resource's — a conversation
+// the client replayed whole itself goes the same way, its echoed ids
+// taken out, #6320). An item that can go without its id (idOptional) goes
+// without it, its text and call_id kept; reasoning keeps its place only
+// with its encrypted_content, as Codex sends it, since what it held lives
+// only where it was made. Any other kind, and the client's own new input
+// of a conversation magpie gave, stay as they were. A body whose items
+// the tries changed in number is left as it is, as prevDelta leaves it.
 func prevElsewhere(r *http.Request, p provider.Provider, body []byte, force bool) []byte {
 	a := prevAskOf(r.Context())
-	if a == nil || !a.known || !force && a.made == prevRoute(p) {
+	if a == nil || !a.known && !force || !force && a.made == prevRoute(p) {
 		return body
 	}
 	n := a.total - a.fresh
-	if n <= 0 || !bodyHas(body, `"id"`) {
+	if !a.clientWhole && n <= 0 || !bodyHas(body, `"id"`) {
 		return body
 	}
 	var q map[string]json.RawMessage
@@ -570,8 +715,13 @@ func prevElsewhere(r *http.Request, p provider.Provider, body []byte, force bool
 		return body
 	}
 	items, ok := inputList(q["input"])
-	if !ok || len(items) != a.total {
+	if !ok || !a.clientWhole && len(items) != a.total {
 		return body
+	}
+	if a.clientWhole {
+		// the whole conversation is the client's own replay: every item
+		// is history, none of it is the turn being asked now (#6320)
+		n = len(items)
 	}
 	out := make([]json.RawMessage, 0, len(items))
 	changed := false
@@ -588,7 +738,7 @@ func prevElsewhere(r *http.Request, p provider.Provider, body []byte, force bool
 		var typ string
 		json.Unmarshal(it["type"], &typ)
 		switch {
-		case typ == "reasoning" && gjson.GetBytes(raw, "encrypted_content").String() == "":
+		case typ == "reasoning" && topGet(raw, "encrypted_content").String() == "":
 			changed = true
 			continue
 		case typ == "reasoning" || idOptional[typ]:
@@ -623,6 +773,6 @@ func prevElsewhere(r *http.Request, p provider.Provider, body []byte, force bool
 
 // storeOff is whether a Responses body says store false.
 func storeOff(body []byte) bool {
-	v := gjson.GetBytes(body, "store")
+	v := topGet(body, "store")
 	return v.Exists() && v.Type == gjson.False
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,15 +211,55 @@ func OpenCodeSession(h http.Header, u string) {
 // whose id doesn't say so (361 on Discord: it answered 403 "OpenCode's
 // free tier can only be used from within OpenCode"); openCodeFreeIDs are
 // such ones known without the catalog.
+//
+// On OpenCode Go's gateway a model Go lists itself (models.dev's
+// opencode-go: beam-free and cat-jam-free among them) is none of these.
+// Go serves its models, the free ones too, to a Go key from any client its
+// docs validate (Claude Code, Codex, Hermes, Pi, Raycast), so they are
+// asked as the client asked them, with nothing of OpenCode's added. Asked
+// as Zen's, Go's free models got the environment block's "Prefer
+// /tmp/opencode over generic system temporary directories" in Claude
+// Code's prompt and said it back (withtee on X). A Zen free model Go
+// doesn't list stays one, for Zen's free tier asks it when Go refuses it
+// (RetryOpenCodeFreeOnZen).
 func (p Provider) OpenCodeFree(model string) bool {
 	if !p.IsOpenCode() {
 		return false
 	}
-	if strings.HasSuffix(model, "-free") || openCodeFreeIDs[model] {
-		return true
+	if !strings.HasSuffix(model, "-free") && !openCodeFreeIDs[model] {
+		pr, ok := catalog.PriceOf("opencode", model)
+		if !ok || pr.Input != 0 || pr.Output != 0 {
+			return false
+		}
 	}
-	pr, ok := catalog.PriceOf("opencode", model)
-	return ok && pr.Input == 0 && pr.Output == 0
+	return !p.openCodeGoLists(model)
+}
+
+// openCodeGoLists says p is at OpenCode Go's gateway and models.dev's
+// opencode-go lists model.
+func (p Provider) openCodeGoLists(model string) bool {
+	if !p.atOpenCodeGo() {
+		return false
+	}
+	_, ok := catalog.PriceOf("opencode-go", model)
+	return ok
+}
+
+// atOpenCodeGo says p is at OpenCode Go's gateway, on one of its APIs.
+func (p Provider) atOpenCodeGo() bool {
+	return slices.ContainsFunc([]string{p.Chat, p.Responses, p.Anthropic}, func(u string) bool { return openCodeGateway(u) == "go" })
+}
+
+// openCodeGoFree says model is one of OpenCode Go's free models on p, at
+// Go's gateway: one models.dev's opencode-go prices at nothing on every
+// count (beam-free, hy4-flash-free), as Go's own list gives no monthly
+// usage for it. Go's windows don't count it (#7496).
+func (p Provider) openCodeGoFree(model string) bool {
+	if !p.atOpenCodeGo() {
+		return false
+	}
+	pr, ok := catalog.PriceOf("opencode-go", model)
+	return ok && pr.Input == 0 && pr.Output == 0 && pr.CacheRead == 0 && pr.CacheWrite == 0
 }
 
 // openCodeFreeIDs are Zen's free models whose ids don't end in -free.
@@ -548,22 +589,18 @@ var openCodeIDRe = lazyre.New(`^[a-z]{3}_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
 
 const base62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-// openCodeIDs is the clock and counter ids are made with, the session id
-// made for each conversation, and the recently issued sessions recognized
-// without guessing from their counters.
+// openCodeIDs is the clock and counter ids are made with, and the session
+// id made for each conversation.
 var openCodeIDs = struct {
 	sync.Mutex
 	last, counter int64
 	sessions      map[string]*list.Element // seed → its element in order
 	order         *list.List               // of openCodeKept, the least recently used first
-	issued        map[string]*list.Element // id → its element in issuedOrder
-	issuedOrder   *list.List               // of session ids, the least recently used first
-}{sessions: map[string]*list.Element{}, order: list.New(), issued: map[string]*list.Element{}, issuedOrder: list.New()}
+}{sessions: map[string]*list.Element{}, order: list.New()}
 
 type openCodeKept struct{ seed, id string }
 
-// openCodeKeep bounds both the conversation cache and the issued-session
-// registry, whose entries can also come from stateless calls.
+// openCodeKeep is how many conversations' session ids are kept.
 const openCodeKeep = 1000
 
 // openCodeNewID is an id as OpenCode makes one (packages/schema/src/
@@ -590,62 +627,19 @@ func openCodeNewID(prefix string, descending bool, now time.Time) string {
 	for _, c := range b {
 		id = append(id, base62[int(c)%len(base62)])
 	}
-	complete := string(id)
-	if prefix == "ses" && descending {
-		openCodeIDs.Lock()
-		openCodeRememberSession(complete)
-		openCodeIDs.Unlock()
-	}
-	return complete
+	return string(id)
 }
 
 // openCodeRealSession says whether id is a session id OpenCode could have
-// made: of its shape, and either recently issued here or with a small
-// count in its low 12 bits (inverted). Our native counter can exceed that
-// heuristic during a burst; an unknown id still has to satisfy it.
+// made: of its shape, with a small count in its low 12 bits (inverted).
 // Zen's free tier answers 403 FreeTierError to one that isn't, a hash cut
 // to the same shape among them (c9cu on Discord).
 func openCodeRealSession(id string) bool {
 	if !strings.HasPrefix(id, "ses_") || !openCodeIDRe.MatchString(id) {
 		return false
 	}
-	openCodeIDs.Lock()
-	if e, ok := openCodeIDs.issued[id]; ok {
-		openCodeIDs.issuedOrder.MoveToBack(e)
-		openCodeIDs.Unlock()
-		return true
-	}
-	openCodeIDs.Unlock()
 	low, err := strconv.ParseUint(id[13:16], 16, 16)
 	return err == nil && 0xfff-low < 16
-}
-
-// openCodeRememberSession registers or touches an id issued here. The
-// caller holds openCodeIDs; no random bytes are made under that lock.
-func openCodeRememberSession(id string) {
-	if e, ok := openCodeIDs.issued[id]; ok {
-		openCodeIDs.issuedOrder.MoveToBack(e)
-		return
-	}
-	if openCodeIDs.issuedOrder.Len() >= openCodeKeep {
-		oldest := openCodeIDs.issuedOrder.Front()
-		openCodeIDs.issuedOrder.Remove(oldest)
-		delete(openCodeIDs.issued, oldest.Value.(string))
-	}
-	openCodeIDs.issued[id] = openCodeIDs.issuedOrder.PushBack(id)
-}
-
-// openCodeCachedSession reuses a conversation's session and keeps it in
-// the issued registry even after stateless calls displaced it. The caller
-// holds openCodeIDs.
-func openCodeCachedSession(seed string) string {
-	if e, ok := openCodeIDs.sessions[seed]; ok {
-		openCodeIDs.order.MoveToBack(e)
-		id := e.Value.(openCodeKept).id
-		openCodeRememberSession(id)
-		return id
-	}
-	return ""
 }
 
 // openCodeSession is the session id sent for the conversation seed names:
@@ -660,17 +654,12 @@ func openCodeSession(seed string) string {
 	if seed == "" {
 		return openCodeNewID("ses", true, time.Now())
 	}
-	openCodeIDs.Lock()
-	if id := openCodeCachedSession(seed); id != "" {
-		openCodeIDs.Unlock()
-		return id
-	}
-	openCodeIDs.Unlock()
-	id := openCodeNewID("ses", true, time.Now()) // outside the cache lock
+	id := openCodeNewID("ses", true, time.Now()) // made first: it takes the lock
 	openCodeIDs.Lock()
 	defer openCodeIDs.Unlock()
-	if kept := openCodeCachedSession(seed); kept != "" {
-		return kept
+	if e, ok := openCodeIDs.sessions[seed]; ok {
+		openCodeIDs.order.MoveToBack(e)
+		return e.Value.(openCodeKept).id
 	}
 	if openCodeIDs.order.Len() >= openCodeKeep {
 		oldest := openCodeIDs.order.Front()
@@ -678,7 +667,5 @@ func openCodeSession(seed string) string {
 		delete(openCodeIDs.sessions, oldest.Value.(openCodeKept).seed)
 	}
 	openCodeIDs.sessions[seed] = openCodeIDs.order.PushBack(openCodeKept{seed, id})
-	// Concurrent issuance may have displaced it since openCodeNewID.
-	openCodeRememberSession(id)
 	return id
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // billion-context's own settings file (billion-context.json): the few of
@@ -344,6 +345,10 @@ type BiliSettings struct {
 	// only with compress.acknowledgePromptsRisk (Risk)
 	Philosophy string `json:"philosophy"`
 	Risk       bool   `json:"risk"`
+	// Markers is compress.visibilityMarkers: the 📦/❌ lines bili adds
+	// after a compress, decompress or search_context call runs, on unless
+	// the file turns them off
+	Markers bool `json:"markers"`
 	// Reloaded of Running are the bilis that read a change again, of the
 	// ones running here
 	Reloaded int `json:"reloaded,omitempty"`
@@ -364,7 +369,7 @@ func ReadBiliSettings() (*BiliSettings, error) {
 }
 
 func biliSettingsOf(p, text string) *BiliSettings {
-	s := &BiliSettings{Path: p, Targets: []string{}, Recipes: []string{}}
+	s := &BiliSettings{Path: p, Targets: []string{}, Recipes: []string{}, Markers: true}
 	r, ok := biliParse(text)
 	if !ok {
 		s.Bad = "billion-context.json isn't JSON billion-context can read"
@@ -382,6 +387,8 @@ func biliSettingsOf(p, text string) *BiliSettings {
 	}
 	s.Philosophy = c.Get("prompts.compressPhilosophy").String()
 	s.Risk = c.Get("acknowledgePromptsRisk").Bool()
+	// bili takes only a boolean here; anything else isn't false to it
+	s.Markers = c.Get("visibilityMarkers").Type != gjson.False
 	r.Get("providers").ForEach(func(k, v gjson.Result) bool {
 		name := k.String()
 		if name == biliRecipe && biliOurs(r) || !v.IsObject() || !v.Get("baseUrl").Exists() && !v.Get("api").Exists() {
@@ -415,6 +422,9 @@ type BiliChange struct {
 	// Philosophy "" takes it out; one set turns acknowledgePromptsRisk on,
 	// which bili needs to use it
 	Philosophy *string `json:"philosophy"`
+	// Markers false turns compress.visibilityMarkers off; true takes the
+	// setting out, back to bili's default, which shows them
+	Markers *bool `json:"markers"`
 }
 
 // SetBiliSettings changes billion-context.json and has the bilis running
@@ -461,6 +471,7 @@ func setBiliSettings(p string, c BiliChange) (string, error) {
 		}
 	}
 	key := false
+	picked := ""
 	targets := []string{}
 	for _, t := range r.Get("compress.externalSummary.targets").Array() {
 		targets = append(targets, t.String())
@@ -475,25 +486,52 @@ func setBiliSettings(p string, c BiliChange) (string, error) {
 		if rp.Exists() && !biliOurs(r) {
 			return "", errors.New(`billion-context.json has a provider of yours named "magpie", so magpie can't add its own there`)
 		}
+		entry := rp.Get("models." + gjson.Escape(m))
+		model := map[string]any{}
+		if !entry.Exists() || entry.IsObject() && !entry.Get("contextWindow").Exists() {
+			// The summary must fit the same window the gateway advertises;
+			// an explicit window in bili's recipe stays the user's (#8110).
+			if known, ok := provider.EntryOf(m); ok && known.Context > 0 {
+				model["contextWindow"] = known.Context
+			}
+		}
 		if !rp.Exists() {
 			set = append(set, edit.KV{Path: "providers." + biliRecipe, Value: map[string]any{
 				"baseUrl": biliGatewayURL(), "api": "openai", "credentialRef": biliRecipe,
-				"models": map[string]any{m: map[string]any{}}}})
+				"models": map[string]any{m: model}}})
 		} else {
 			if rp.Get("baseUrl").String() != biliGatewayURL() {
 				set = append(set, edit.KV{Path: "providers." + biliRecipe + ".baseUrl", Value: biliGatewayURL()})
 			}
-			if !rp.Get("models." + gjson.Escape(m)).Exists() {
-				set = append(set, edit.KV{Path: "providers." + biliRecipe + ".models." + gjson.Escape(m), Value: map[string]any{}})
+			if !entry.Exists() {
+				set = append(set, edit.KV{Path: "providers." + biliRecipe + ".models." + gjson.Escape(m), Value: model})
+			} else if window, ok := model["contextWindow"]; ok {
+				set = append(set, edit.KV{Path: "providers." + biliRecipe + ".models." + gjson.Escape(m) + ".contextWindow", Value: window})
 			}
 		}
 		key = true
+		picked = m
 		target = biliRecipe + "/" + m
 	} else if c.Target != nil {
 		target = strings.TrimSpace(*c.Target)
 		if !slices.Contains(biliSettingsOf(p, text).Recipes, target) {
 			return "", fmt.Errorf("billion-context.json has no model %q", target)
 		}
+	}
+	if biliOurs(r) {
+		// a model magpie added before it wrote windows ({} up to #8110)
+		// takes bili's 128K for a summary until it has one: each save of
+		// these settings gives it the window the catalog knows, as it
+		// does the model just picked, and leaves a window there alone
+		r.Get("providers." + biliRecipe + ".models").ForEach(func(k, v gjson.Result) bool {
+			if k.String() == picked || !v.IsObject() || v.Get("contextWindow").Exists() {
+				return true
+			}
+			if known, ok := provider.EntryOf(k.String()); ok && known.Context > 0 {
+				set = append(set, edit.KV{Path: "providers." + biliRecipe + ".models." + gjson.Escape(k.String()) + ".contextWindow", Value: known.Context})
+			}
+			return true
+		})
 	}
 	if target != "" {
 		targets = append([]string{target}, slices.DeleteFunc(targets, func(t string) bool { return t == target })...)
@@ -514,6 +552,13 @@ func setBiliSettings(p string, c BiliChange) (string, error) {
 		} else {
 			set = append(set, edit.KV{Path: "compress.prompts.compressPhilosophy", Value: ph},
 				edit.KV{Path: "compress.acknowledgePromptsRisk", Value: true})
+		}
+	}
+	if c.Markers != nil {
+		if *c.Markers {
+			del = append(del, "compress.visibilityMarkers")
+		} else {
+			set = append(set, edit.KV{Path: "compress.visibilityMarkers", Value: false})
 		}
 	}
 	// a key taken out of nothing changes nothing; PatchJSON would refuse it

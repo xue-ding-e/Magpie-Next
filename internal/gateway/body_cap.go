@@ -67,37 +67,6 @@ func byteCapRefusal(status int, errBody []byte) bool {
 	return status == http.StatusRequestEntityTooLarge || bodyCapWords.MatchString(words)
 }
 
-// #6214 saw the ChatGPT backend parse 879,968 bytes and answer a
-// bare 400 at 899,968. Use the size as evidence only after this backend
-// rejects the cleaned request. A large request can still succeed.
-const codexBareCapLeast = 899_968
-
-func codexByteCapRefused(status int, body []byte, sent int) bool {
-	if status != http.StatusBadRequest || sent < codexBareCapLeast {
-		return false
-	}
-	q, err := rawObject(body)
-	if err != nil || len(q) != 1 {
-		return false
-	}
-	var detail string
-	return json.Unmarshal(q["detail"], &detail) == nil && detail == "Bad Request"
-}
-
-func codexByteCapReply(res *http.Response, sent int) *http.Response {
-	res.Body.Close()
-	msg := fmt.Sprintf("ChatGPT refused the %d-byte request with a bare HTTP 400. Compact the conversation before retrying.", sent)
-	out, _ := json.Marshal(map[string]any{"error": map[string]string{"type": "request_too_large", "message": msg}})
-	h := res.Header.Clone()
-	h.Set("Content-Type", "application/json")
-	h.Del("Content-Length")
-	h.Del("Content-Encoding")
-	r := *res
-	r.StatusCode, r.Status = http.StatusRequestEntityTooLarge, "413 Request Entity Too Large"
-	r.Header, r.Body, r.ContentLength = h, io.NopCloser(bytes.NewReader(out)), int64(len(out))
-	return &r
-}
-
 // pageCapLeast is the least a request weighs before a proxy's page in
 // place of the API's answer is read as a refusal of its bytes.
 const pageCapLeast = 4 << 20
@@ -155,8 +124,9 @@ func statedCap(errBody []byte, sent int) int {
 	return least
 }
 
-// bodyCaps are the byte caps providers refused requests over, by
-// provider id, for as long as magpie runs.
+// bodyCaps are the caps providers refused requests over, bytes by
+// provider id (or a model's images, image_cap.go), for as long as magpie
+// runs.
 type bodyCaps struct {
 	mu sync.Mutex
 	m  map[string]int
@@ -217,13 +187,6 @@ func (s *Server) capFit(p provider.Provider, to provider.Protocol, path string, 
 // is refused again. When nothing more can go, the refusal is said as a
 // 413 that names the size, the cap and what was kept.
 func (s *Server) refitOverCap(ctx context.Context, p provider.Provider, to provider.Protocol, path string, body []byte, in http.Header, res *http.Response) (*http.Response, error) {
-	if p.Account != nil && p.Account.Agent == "codex" && to == provider.Responses &&
-		res.StatusCode >= 400 && compactionTriggerIn(body) && byteCapRefusal(res.StatusCode, peekError(res)) {
-		if smaller, ok := nativeCompactAsText(body); ok {
-			res.Body.Close()
-			return s.forwardOnce(ctx, p, to, path, smaller, in)
-		}
-	}
 	var err error
 	for range 3 {
 		if res.StatusCode < 400 || countsTokens(path) {
@@ -352,7 +315,12 @@ func historyOf(to provider.Protocol) string {
 // imageWith is the part an image of the protocol is replaced with, ""
 // when part is no image.
 func imageWith(to provider.Protocol, part gjson.Result) string {
-	text, _ := json.Marshal(imageLeftOut)
+	return imageWithText(to, part, imageLeftOut)
+}
+
+// imageWithText is imageWith with the words said in the image's place.
+func imageWithText(to provider.Protocol, part gjson.Result, said string) string {
+	text, _ := json.Marshal(said)
 	switch to {
 	case provider.Responses:
 		if part.Get("type").String() == "input_image" {
@@ -419,6 +387,13 @@ func latestUser(to provider.Protocol, items []gjson.Result) int {
 // be left out: inline ones (of 1 KB or more, which a link never is), not
 // the latest user message's.
 func historyImages(to provider.Protocol, body []byte) []capImage {
+	return bodyImages(to, body, 1<<10, false, imageLeftOut)
+}
+
+// bodyImages are the images of body's history, oldest first, each of
+// least bytes or more, with what said would put in its place; the latest
+// user message's only with all.
+func bodyImages(to provider.Protocol, body []byte, least int, all bool, said string) []capImage {
 	var items []gjson.Result
 	getIn(body, historyOf(to)).ForEach(func(_, it gjson.Result) bool {
 		items = append(items, it)
@@ -432,9 +407,9 @@ func historyImages(to provider.Protocol, body []byte) []capImage {
 			return
 		}
 		if v.IsObject() {
-			if with := imageWith(to, v); with != "" {
+			if with := imageWithText(to, v, said); with != "" {
 				end := v.Index + len(v.Raw)
-				if len(v.Raw) >= 1<<10 && v.Index > 0 && end <= len(body) && string(body[v.Index:end]) == v.Raw {
+				if len(v.Raw) >= least && v.Index > 0 && end <= len(body) && string(body[v.Index:end]) == v.Raw {
 					out = append(out, capImage{at: v.Index, end: end, with: with})
 				}
 				return
@@ -446,7 +421,7 @@ func historyImages(to provider.Protocol, body []byte) []capImage {
 		})
 	}
 	for i, it := range items {
-		if i != keep {
+		if i != keep || all {
 			walk(it, 0)
 		}
 	}

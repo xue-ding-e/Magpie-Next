@@ -42,46 +42,11 @@ func maskingFor(ctx context.Context) (context.Context, gwmw.Masker, error) {
 			if _, ok := m.(gwmw.ContextTeller); !ok {
 				return ctx, nil, gwmw.ErrUnmasked
 			}
-			return scopedRequestMasker(masking.WithForced(ctx), m, nil)
+			return masking.WithForced(ctx), m, nil
 		}
 	}
 	m, err := gwmw.Masking(redactionWanted())
-	return scopedRequestMasker(ctx, m, err)
-}
-
-type coreMaskerScopeKey struct{}
-
-// Only the built-in core masker is scoped here. Third-party implementations
-// retain their own lifecycle and the original authenticated caller's decision.
-func scopedRequestMasker(ctx context.Context, m gwmw.Masker, err error) (context.Context, gwmw.Masker, error) {
-	if err != nil || m == nil {
-		return ctx, m, err
-	}
-	coreMasker := false
-	switch m.(type) {
-	case masking.Masker, *masking.Masker:
-		coreMasker = true
-	}
-	if coreMasker {
-		if held, ok := ctx.Value(coreMaskerScopeKey{}).(gwmw.Masker); ok {
-			return ctx, held, nil
-		}
-	}
-	scoped, err := gwmw.Safely(func() gwmw.Masker {
-		switch core := m.(type) {
-		case masking.Masker:
-			return core.NewRequest(ctx)
-		case *masking.Masker:
-			return core.NewRequest(ctx)
-		}
-		return m
-	})
-	if coreMasker && err == nil {
-		// Compound prompts reuse this returned context for every field. A
-		// fresh compound call starts a fresh generation and request budget.
-		ctx = context.WithValue(ctx, coreMaskerScopeKey{}, scoped)
-	}
-	return ctx, scoped, err
+	return ctx, m, err
 }
 
 // redacted masks a request's secrets, as the settings say, before it goes
@@ -108,6 +73,7 @@ func redactedHits(ctx context.Context, w http.ResponseWriter, body []byte) (http
 	}
 	began := time.Now()
 	defer noteRedacting(ctx)()
+	ctx, unread := masking.WithUnread(ctx)
 	o, err := gwmw.Safely(func() out {
 		if t, ok := m.(gwmw.ContextTeller); ok {
 			b, hits := t.JSONHitsContext(ctx, body)
@@ -120,7 +86,7 @@ func redactedHits(ctx context.Context, w http.ResponseWriter, body []byte) (http
 		b, n := m.JSON(body)
 		return out{b, maskHits{n: n}}
 	})
-	o.h.took = time.Since(began)
+	o.h.took, o.h.unread = time.Since(began), unread()
 	if err == nil {
 		err = blocked(o.h)
 	}
@@ -199,6 +165,7 @@ func maskTextHits(ctx context.Context, s string) (gwmw.Masker, string, maskHits,
 	}
 	began := time.Now()
 	defer noteRedacting(ctx)()
+	ctx, unread := masking.WithUnread(ctx)
 	o, err := gwmw.Safely(func() out {
 		if t, ok := m.(gwmw.ContextTeller); ok {
 			got, hits := t.TextHitsContext(ctx, s)
@@ -211,7 +178,7 @@ func maskTextHits(ctx context.Context, s string) (gwmw.Masker, string, maskHits,
 		got, n := m.Text(s)
 		return out{got, maskHits{n: n}}
 	})
-	o.h.took = time.Since(began)
+	o.h.took, o.h.unread = time.Since(began), unread()
 	if err == nil {
 		err = blocked(o.h)
 	}
@@ -566,7 +533,7 @@ func MaskRoute(id string) bool {
 		return false
 	}
 	p, model, ok := provider.Resolve(id)
-	if !ok || p.DecidesModel(model) {
+	if !ok || p.OnlyDecides(model) {
 		return false
 	}
 	_, ms, isGroup := provider.FindGroup(id)

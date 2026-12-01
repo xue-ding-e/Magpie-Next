@@ -22,8 +22,8 @@ import (
 // Rename gives a provider another id, the one its models are picked by
 // (<id>/<model>). What magpie keeps that names it by id follows: the
 // routing groups it is in and their rules and classifiers, the other
-// providers' fallbacks, which agents are shown it, and its StepFun sign-in. The old id stays
-// with it (Was), so an agent still running on a config that names it the
+// providers' fallbacks, which agents are shown it, and its StepFun and
+// Qwen AI platform sign-ins. The old id stays with it (Was), so an agent still running on a config that names it the
 // old way reaches it, and its usage so far is counted with it; the agents'
 // own files are the agent package's to rewrite (agent.RenameProvider).
 // A signed-in account keeps the id of its agent.
@@ -101,8 +101,15 @@ func Rename(from, to string) error {
 	if err := store(f); err != nil {
 		return err
 	}
-	// so is its StepFun sign-in, kept by provider id
+	// so are its StepFun, Qwen AI platform and Baidu Cloud console
+	// sign-ins, kept by provider id
 	if err := renameStepFun(from, to); err != nil {
+		return err
+	}
+	if err := renameQianwen(from, to); err != nil {
+		return err
+	}
+	if err := renameQianfan(from, to); err != nil {
 		return err
 	}
 	s := settings.Load()
@@ -156,7 +163,7 @@ func mapModelRefs(f *file, to func(string) string) {
 		}
 		g.Weights = renamedWeights(g.Weights, to)
 		g.EffortMaps = renamedEffortMaps(g.EffortMaps, to)
-		g.Classifier = to(g.Classifier)
+		g.MapClassifiers(to)
 		g.Pick = to(g.Pick)
 	}
 }

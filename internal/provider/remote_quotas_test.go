@@ -67,6 +67,10 @@ func (f *fakePeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.status != 0 {
 		w.WriteHeader(f.status)
+		if f.status == http.StatusForbidden {
+			// the gateway's own word for a magpie that isn't shared
+			w.Write([]byte(`{"error":{"message":"magpie's quotas are told to another machine only when magpie is shared on the local network (Settings → Network and sharing → Share on local network) and the request carries its API key"}}`))
+		}
 		return
 	}
 	if f.held {
@@ -131,7 +135,7 @@ func TestRemoteMagpieCards(t *testing.T) {
 		return nil
 	}
 	c := find(subs, "office/codex")
-	if c == nil || c.Name != "Codex · Office" || c.From != "Office" || c.User != "a@x.com" || c.Icon != "codex" || len(c.Windows) != 1 || c.Windows[0].Used != 40 {
+	if c == nil || c.Name != "ChatGPT · Office" || c.From != "Office" || c.User != "a@x.com" || c.Icon != "codex" || len(c.Windows) != 1 || c.Windows[0].Used != 40 {
 		t.Fatalf("subscription card: %+v", c)
 	}
 	// a Codex reset is used there when pressed here (#3850); a check-in

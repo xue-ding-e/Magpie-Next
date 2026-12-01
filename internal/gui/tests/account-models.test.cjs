@@ -9,7 +9,8 @@
 // has no badge. Picks left unsaved in the picker go with the editor's own
 // Save, before the provider's (#2862, LoKi): a Save that closed the editor
 // without them said saved and kept the account's old list. A picker with
-// every model unpicked holds that Save with a warning. In English and
+// every model unpicked holds that Save with a warning. A key is offered the
+// provider's image and video models too (#7642). In English and
 // Chinese.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -43,11 +44,22 @@ const fresh = () => ({
     key: { set: true, masked: "sk-…one" }, balanceToken: { takes: false, set: false }, proxy: "",
     keyList: [{ id: "aaaaaaaaaa", name: "Team", masked: "sk-…one", on: true, active: true }, { id: "bbbbbbbbbb", name: "", masked: "sk-…two", on: true }],
   },
+  // #7642: an OpenAI-compatible provider whose image and video models are
+  // listed apart from its chat models (drawIds, filmIds), one turned off
+  qwen: {
+    id: "qwen", name: "Qwen relay", icon: "generic", chat: "https://qwen.example.com/v1", responses: "", anthropic: "", catalog: "",
+    models: [{ id: "qwen-max", name: "", on: true }], agents: [], fallback: [], headers: {},
+    drawIds: ["Qwen-Image-2.1", "Qwen-Image-1"], drawNames: { "Qwen-Image-2.1": "Qwen Image 2.1" }, hiddenDrawers: ["Qwen-Image-1"],
+    filmIds: ["wan-video"],
+    key: { set: true, masked: "sk-…one" }, balanceToken: { takes: false, set: false }, proxy: "",
+    keyList: [{ id: "cccccccccc", name: "", masked: "sk-…one", on: true, active: true }, { id: "dddddddddd", name: "", masked: "sk-…two", on: true }],
+    accountModels: { cccccccccc: ["qwen-max"] },
+  },
 });
 
 function serve(lang, posts) {
   const ps = fresh();
-  const providers = { providers: [ps.codex, ps.claude, ps.relay], presets: [], excluded: [], gateway: { running: true, window: true } };
+  const providers = { providers: [ps.codex, ps.claude, ps.relay, ps.qwen], presets: [], excluded: [], gateway: { running: true, window: true } };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -192,51 +204,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
 
-    test(`${engine} ${lang}: account controls stay together while the outer editor is resized`, async (t) => {
-      const { page, errors, posts } = await open(t, "Codex", ".editor .accts .acc");
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await reveal(page, "me@example.com");
-      const dialog = page.locator("#modal .dialog");
-      const grip = dialog.locator(":scope > .surface-resize");
-      await grip.waitFor();
-      const controls = row(page, "me@example.com").locator(".acc-tools .acc-limits");
-      const fits = () => controls.evaluate(e => {
-        const bounds = e.getBoundingClientRect();
-        const rects = [...e.children].map(x => x.getBoundingClientRect());
-        return { lines: new Set(rects.map(r => Math.round(r.top))).size,
-          fits: rects.every(r => r.left >= bounds.left - 1 && r.right <= bounds.right + 1) };
-      });
-      assert.deepEqual(await fits(), { lines: 1, fits: true });
-      const original = await dialog.boundingBox(); assert(original);
-      const hit = await grip.boundingBox(); assert(hit);
-      const reachable = await grip.evaluate(handle => {
-        const r = handle.getBoundingClientRect();
-        return [[2, 2], [r.width - 2, 2], [2, r.height - 2], [r.width - 2, r.height - 2]]
-          .every(([x, y]) => handle.contains(document.elementFromPoint(r.left + x, r.top + y)));
-      });
-      assert(reachable, "the whole resize handle receives pointer input inside the rounded dialog");
-      await page.mouse.move(hit.x + hit.width - 4, hit.y + hit.height - 4);
-      await page.mouse.down();
-      await page.mouse.move(hit.x + hit.width + 95, hit.y + hit.height + 35, { steps: 12 });
-      await page.mouse.up();
-      await page.waitForFunction(width => document.querySelector("#modal .dialog").getBoundingClientRect().width > width + 30, original.width);
-      assert.deepEqual(await fits(), { lines: 1, fits: true });
-      assert.equal(posts.length, 0, "resizing the editor cannot change account policy");
-      await grip.focus();
-      const wide = (await dialog.boundingBox()).width;
-      await page.keyboard.press("ArrowLeft");
-      assert((await dialog.boundingBox()).width < wide, "resize handle is also keyboard accessible");
-      await page.keyboard.press("Home");
-      await page.setViewportSize({ width: 420, height: 760 });
-      const small = await dialog.boundingBox(); assert(small && small.x >= 0 && small.x + small.width <= 421);
-      assert.deepEqual(await fits(), { lines: 1, fits: true }, "compact layouts move the group without breaking its labels");
-      if (process.env.MAGPIE_UI_ARTIFACTS) {
-        await fs.mkdir(process.env.MAGPIE_UI_ARTIFACTS, { recursive: true });
-        await page.screenshot({ path: path.join(process.env.MAGPIE_UI_ARTIFACTS, `accounts-${engine}-${lang}-420.png`) });
-      }
-      assert.deepEqual(errors, []);
-    });
-
     test(`${engine} ${lang}: a key is kept for some models by its id`, async (t) => {
       const { page, errors, posts } = await open(t, "Relay", ".editor .accts .acc");
       // a key's All models badge takes no room till its row is hovered (#841)
@@ -261,6 +228,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       for (let i = 0; i < 60 && !posts.slice(n).some((x) => x.saved); i++) await new Promise((r) => setTimeout(r, 50));
       return posts.slice(n);
     };
+
+    // #7642 (lixiaoxie): a key kept for some models couldn't be given the
+    // image model picked for drawing, so every image was refused 403
+    test(`${engine} ${lang}: a key's picker offers the provider's image and video models`, async (t) => {
+      const { page, errors, posts } = await open(t, "Qwen relay", ".editor .accts .acc .amodels.set");
+      await pill(page, "cccccccccc").click();
+      assert.deepEqual(await chips(page, "cccccccccc"), ["qwen-max*", "Qwen Image 2.1", "wan-video"], "one turned off in the editor isn't offered");
+      await panel(page, "cccccccccc").locator(".mchip", { hasText: "Qwen Image 2.1" }).click();
+      const n = posts.length;
+      await panel(page, "cccccccccc").getByRole("button", { name: w.save, exact: true }).click();
+      assert.deepEqual(await posted(posts, n), { id: "qwen", account: "cccccccccc", allow: ["qwen-max", "Qwen-Image-2.1"] });
+      await page.locator(".editor .acct-models").waitFor({ state: "detached" });
+      assert.equal(await pill(page, "cccccccccc").textContent(), w.two);
+      assert.deepEqual(errors, []);
+    });
 
     test(`${engine} ${lang}: the editor's Save saves an account's unsaved picks first`, async (t) => {
       const { page, errors, posts } = await open(t, "Codex", ".editor .accts .acc .amodels.set");

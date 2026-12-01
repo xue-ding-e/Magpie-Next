@@ -397,7 +397,6 @@
   // total}, when the route carries no usage), session (the key of the
   // session it is of), prev (that session's last answered request, whose
   // cache a request under way shows), crumbs (the footer's path),
-  // model (the model label displayed in the heading),
   // place (for its width: see cardWidth). The card's ctxUpdate(r, opts)
   // draws another route in it, keeping the nodes that are the same (grid
   // cells too), so nothing flashes and the grid keeps its height.
@@ -785,10 +784,9 @@
         who.append(agentIcon(r.agent), el("span", "ctx-who-n", agentLabel(r.agent)));
         route.append(who);
       }
-      const model = opts.model ?? r.model;
-      if (model) {
+      if (r.model) {
         const what = el("span", "ctx-what");
-        what.append(...labIcon(model), el("code", "ctx-model", model));
+        what.append(...labIcon(r.model), el("code", "ctx-model", r.model));
         if (r.agent) route.append(el("span", "ctx-sep", "›"));
         route.append(what);
       }
@@ -847,7 +845,7 @@
         const c = el("div", "ctx-stat ctx-cache" + (known ? "" : shown ? " was" : " none"));
         c.append(el("div", "ctx-k", t("Prompt cache")));
         const cb = el("div", "ctx-big");
-        cb.append(el("b", "", shown ? hitPct(shown.read / shown.total) : "—"), el("span", "", t("hit")));
+        cb.append(Object.assign(el("b", "", shown ? hitPct(shown.read / shown.total) : "—"), { title: hitTip(shown?.read, shown?.total) }), el("span", "", t("hit")));
         const bar = el("div", "ctx-bar");
         const fillBar = el("i");
         fillBar.style.width = (shown ? (shown.read / shown.total) * 100 : 0).toFixed(1) + "%";
@@ -1370,7 +1368,7 @@
     title.after(note);
     if (set.locked) note.textContent = t("{name} is set and comes first", { name: set.locked });
     else if (own) note.textContent = t("{model} compacts at its own {value}, which comes first", { model: own.model, value: fmtK(own.value) });
-    else if (set.source == "long") note.textContent = ((prefs || {}).agentCompacts || {})[agent] ? t("Long conversations in {agent}", { agent: agentLabel(agent) }) : t("Long conversations, shared by Codex, Claude Code and Grok Build");
+    else if (set.source == "long") note.textContent = prefs?.agentCompacts?.[agent.split("@")[0]] ? t("Long conversations in {agent}", { agent: agentLabel(agent) }) : t("Long conversations, shared by Codex, Claude Code and Grok Build");
     else if (set.ours) note.textContent = t("Set by magpie");
     else if (set.value && a.compact && +set.value > a.compact.window && a.compact.window) note.textContent = t("You set {value}; the model's {window} comes first", { value: show(set.value), window: fmtK(a.compact.window) });
     else if (set.value) note.textContent = t("You set {value}", { value: show(set.value) });
@@ -1381,7 +1379,7 @@
       renderContext();
       try {
         await api("tune/" + path, { agent, knob, model: a.model || "", value: String(value ?? "") });
-        status(path === "apply" ? t("Saved: {agent} reads it from its next session", { agent: agentLabel(agent) }) : t("Put back"), "ok");
+        status(path != "undo" ? t("Saved: {agent} reads it from its next session", { agent: agentLabel(agent) }) : t("Put back"), "ok");
       } catch (e) {
         statusErr(e);
       }
@@ -1451,13 +1449,17 @@
       b.onclick = go;
       return foot.appendChild(b);
     };
+    // what Codex's config.toml sets before magpie, taken over on the
+    // reader's click (sufeng1894 on X: locked, with no way to adjust it)
+    if (set.take || aset.take) btn(t("Let magpie set it"), () => send("takeover"), " primary ctx-tune-take");
     if (!as) {} else if (aset.locked) cav(t("Background compaction: Codex's config.toml sets {key}, which comes first", { key: aset.locked }));
     else if (as.held?.length) cav(codexHeld(as.held));
     else if (aset.ours && +aset.value === as.percent) {
       verdict.after(el("span", "ctx-chip good ctx-tune-async", t("In the background at {value}", { value: fmtK(as.value) })));
       verdict.nextSibling.prepend(el("i"));
       btn(t("Undo background"), () => send("undo", "", "async_compact"));
-    } else btn(t("Use {value} in the background", { value: fmtK(as.value) }), () => send("apply", as.percent, "async_compact"), " ctx-tune-async").dataset.tt = t("Codex compacts in the background past {pct} of the model's window, about {value} of {window}, while the turn goes on; {now} stays as the foreground limit, for when the background one isn't ready. A Codex feature still under development, 0.163 or later.", { pct: as.percent + "%", value: fmtK(as.value), window: fmtK(as.window), now: show(cur) });
+    // after it, Undo for a share taken over from config.toml
+    } else btn(t("Use {value} in the background", { value: fmtK(as.value) }), () => send("apply", as.percent, "async_compact"), " ctx-tune-async").dataset.tt = t("Codex compacts in the background past {pct} of the model's window, about {value} of {window}, while the turn goes on; {now} stays as the foreground limit, for when the background one isn't ready. A Codex feature still under development, 0.163 or later.", { pct: as.percent + "%", value: fmtK(as.value), window: fmtK(as.window), now: show(cur) }), aset.ours && btn(t("Undo background"), () => send("undo", "", "async_compact"));
     row.append(foot);
     return row;
   }

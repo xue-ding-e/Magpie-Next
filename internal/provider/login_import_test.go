@@ -21,7 +21,7 @@ func importStatuses(rs []ImportedAccount) string {
 }
 
 // CLIProxyAPI's Codex auth files and Codex CLI's own auth.json come in as
-// ChatGPT accounts needing renewal; a token already held, another
+// ChatGPT accounts, each refreshed first; a token already held, another
 // app's file and a used-up token are said so.
 func TestImportCodexLogins(t *testing.T) {
 	home := claudeHome(t)
@@ -55,9 +55,8 @@ func TestImportCodexLogins(t *testing.T) {
 	// signed in to Codex already
 	codexSignIn(t, home, "live@example.com", "r-live")
 
-	// No access token: these fixtures exercise the explicit renewal path.
-	cpa := `{"type":"codex","id_token":"x","access_token":"","refresh_token":"r-cpa","account_id":"acct-cpa","email":"cpa@example.com","expired":"2026-01-01T00:00:00Z"}`
-	native := `{"OPENAI_API_KEY":null,"auth_mode":"chatgpt","tokens":{"id_token":"x","access_token":"","refresh_token":"r-native","account_id":"acct-native"}}`
+	cpa := `{"type":"codex","id_token":"x","access_token":"y","refresh_token":"r-cpa","account_id":"acct-cpa","email":"cpa@example.com","expired":"2026-01-01T00:00:00Z"}`
+	native := `{"OPENAI_API_KEY":null,"auth_mode":"chatgpt","tokens":{"id_token":"x","access_token":"y","refresh_token":"r-native","account_id":"acct-native"}}`
 	list := `[{"type":"claude","refresh_token":"r-claude","email":"c@example.com"},
 		{"type":"codex","refresh_token":"r-live","email":"live@example.com"},
 		{"type":"codex","refresh_token":"r-used","email":"used@example.com"},
@@ -182,14 +181,14 @@ func TestImportCockpitExports(t *testing.T) {
 	t.Cleanup(CodexTokenURLForTest(fake.URL))
 
 	sub2api := `{"exported_at":"2026-10-09T00:00:00Z","proxies":[],"type":"sub2api-data","version":1,"accounts":[
-		{"name":"sub@example.com","platform":"openai","type":"oauth","credentials":{"access_token":"","refresh_token":"r-sub","id_token":"x","chatgpt_account_id":"acct-sub"}},
+		{"name":"sub@example.com","platform":"openai","type":"oauth","credentials":{"access_token":"a","refresh_token":"r-sub","id_token":"x","chatgpt_account_id":"acct-sub"}},
 		{"name":"key","platform":"openai","type":"apikey","credentials":{"api_key":"sk-1"}},
 		{"name":"c@example.com","platform":"anthropic","type":"oauth","credentials":{"access_token":"a","refresh_token":"r-c"}},
 		{"name":"web@example.com","platform":"openai","type":"oauth","credentials":{"access_token":"a-only"}}]}`
-	cockpit := `[{"id":"1","type":"codex","email":"cockpit@example.com","id_token":"x","access_token":"","refresh_token":"r-cockpit","account_id":"acct-cockpit"},
+	cockpit := `[{"id":"1","type":"codex","email":"cockpit@example.com","id_token":"x","access_token":"y","refresh_token":"r-cockpit","account_id":"acct-cockpit"},
 		{"id":"2","type":"codex","email":"session@example.com","access_token":"y"}]`
-	seat1 := `{"OPENAI_API_KEY":null,"tokens":{"id_token":"x","access_token":"","refresh_token":"r-seat1","account_id":"acct-t1"},"type":"codex"}`
-	seat2 := `{"OPENAI_API_KEY":null,"tokens":{"id_token":"x","access_token":"","refresh_token":"r-seat2","account_id":"acct-t2"},"type":"codex"}`
+	seat1 := `{"OPENAI_API_KEY":null,"tokens":{"id_token":"x","access_token":"y","refresh_token":"r-seat1","account_id":"acct-t1"},"type":"codex"}`
+	seat2 := `{"OPENAI_API_KEY":null,"tokens":{"id_token":"x","access_token":"y","refresh_token":"r-seat2","account_id":"acct-t2"},"type":"codex"}`
 	rs, err := ImportLogins(context.Background(), "codex", []string{sub2api, "{not json", cockpit, seat1, seat2})
 	if err != nil {
 		t.Fatal(err)
@@ -226,5 +225,59 @@ func TestImportCockpitExports(t *testing.T) {
 	}
 	if !ws["acct-t1"] || !ws["acct-t2"] {
 		t.Errorf("team seats kept: %v (%d logins)", ws, len(ls))
+	}
+}
+
+// liukaybee on X: the token `claude setup-token` prints, pasted into the
+// Claude import, is added as a setup-token account (AddClaudeSetupToken),
+// never taken for a refresh token; beside it in one paste a refresh token
+// a line is read as before. Nothing is asked of Anthropic, the token is
+// never said back, and a ChatGPT import says it is Claude's without
+// sending it to ChatGPT.
+func TestImportClaudeSetupToken(t *testing.T) {
+	claudeHome(t)
+	asked := 0
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		w.WriteHeader(500)
+	}))
+	defer fake.Close()
+	oldBase, oldToken := claudeBase, codexTokenURL
+	t.Cleanup(func() { claudeBase, codexTokenURL = oldBase, oldToken })
+	claudeBase, codexTokenURL = fake.URL, fake.URL
+
+	paste := "# from claude setup-token\nexport CLAUDE_CODE_OAUTH_TOKEN=\"" + testSetupToken + "\"\nsk-ant-ort01-bare\n" + testSetupToken + "\nsk-ant-api03-key\n"
+	cpa := `{"type":"claude","access_token":"sk-ant-oat01-old","refresh_token":"sk-ant-ort01-cpa","email":"max@example.com"}`
+	rs, err := ImportLogins(context.Background(), "claude", []string{cpa, paste})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := claudeTokenName(testSetupToken)
+	if got := importStatuses(rs); got != "max@example.com:added,"+name+":added,#3:failed,"+name+":failed,#5:failed" || asked != 0 {
+		t.Fatalf("got %s %+v, asked %d", got, rs, asked)
+	}
+	if !strings.Contains(rs[4].Error, "API key") {
+		t.Fatalf("an API key pasted: %q", rs[4].Error)
+	}
+	for _, r := range rs {
+		if strings.Contains(r.User+r.Error, "sk-ant-oat01-setup") {
+			t.Fatalf("the token said back: %+v", r)
+		}
+	}
+	if tok := ClaudeDirToken(claudeAccountDir(name)); tok != testSetupToken {
+		t.Fatalf("the setup-token account's token %q", tok)
+	}
+	if !claudeTokenAccount(name) {
+		t.Fatal("not kept as a setup-token account")
+	}
+	// the same token again is the account magpie has
+	rs, err = ImportLogins(context.Background(), "claude", []string{testSetupToken})
+	if err != nil || importStatuses(rs) != name+":exists" {
+		t.Fatalf("again: %+v %v", rs, err)
+	}
+
+	rs, err = ImportLogins(context.Background(), "codex", []string{testSetupToken})
+	if err != nil || len(rs) != 1 || rs[0].Status != "failed" || !strings.Contains(rs[0].Error, "Claude setup-token") || asked != 0 {
+		t.Fatalf("a setup-token in the ChatGPT import: %+v %v, asked %d", rs, err, asked)
 	}
 }

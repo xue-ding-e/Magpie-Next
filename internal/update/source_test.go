@@ -62,7 +62,7 @@ func TestSourceGitHubNeverAsksTheSite(t *testing.T) {
 	w := newFallbackWorld(t, "0.1.4000")
 	feed, file := liveFeed(t, w, "0.1.4000")
 	sourceFor(t, settings.UpdateSourceGitHub)
-	rel, err := latestAt(context.Background(), siteFeed, "")
+	rel, err := Latest(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,12 +78,12 @@ func TestSourceGitHubNeverAsksTheSite(t *testing.T) {
 	}
 }
 
-// GitHub only, with the file named by the site's feed (Stable reads its
-// release from the site): the download still starts at github.com.
+// GitHub only, with the file named by the site's feed (one read before
+// the source was changed): the download still starts at github.com.
 func TestSourceGitHubDownloadsAFeedFileFromGitHub(t *testing.T) {
 	w := newFallbackWorld(t, "0.1.4000")
 	_, file := liveFeed(t, w, "0.1.4000")
-	rel, err := latestAt(context.Background(), siteFeed, "") // automatic: the site's feed
+	rel, err := Latest(context.Background()) // automatic: the site's feed
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestSourceSiteAndAutomaticUseTheSite(t *testing.T) {
 			w := newFallbackWorld(t, "0.1.4000")
 			feed, file := liveFeed(t, w, "0.1.4000")
 			sourceFor(t, src)
-			rel, err := latestAt(context.Background(), siteFeed, "")
+			rel, err := Latest(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestSourceSiteAndAutomaticUseTheSite(t *testing.T) {
 func TestSourceSiteNeverFallsBackToGitHub(t *testing.T) {
 	w := newFallbackWorld(t, "0.1.4000")
 	sourceFor(t, settings.UpdateSourceSite)
-	if _, err := latestAt(context.Background(), siteFeed, ""); err == nil {
+	if _, err := Latest(context.Background()); err == nil {
 		t.Fatal("the site's feed was down and a release came")
 	}
 	if w.apiHits.Load() != 0 {
@@ -168,7 +168,7 @@ func TestSourceGitHubRefusesWhatIsNotSigned(t *testing.T) {
 			case "old unsigned":
 				w.sig = ""
 			}
-			if rel, err := latestAt(context.Background(), siteFeed, ""); err == nil {
+			if rel, err := Latest(context.Background()); err == nil {
 				t.Fatalf("accepted %+v", rel)
 			}
 			if w.dlHits.Load() != 0 {
@@ -178,9 +178,9 @@ func TestSourceGitHubRefusesWhatIsNotSigned(t *testing.T) {
 	}
 }
 
-// A feed of MAGPIE_UPDATE_FEED and the Stable channel are the site's
-// whatever the source says; the file of a feed release that names no
-// github.com address is downloaded from where it is.
+// A feed of MAGPIE_UPDATE_FEED is asked whatever the source says; the
+// file of a feed release that names no github.com address is downloaded
+// from where it is.
 func TestSourceGitHubKeepsACustomFeed(t *testing.T) {
 	w := newFallbackWorld(t, "0.1.4000")
 	feed, _ := liveFeed(t, w, "0.1.4000")

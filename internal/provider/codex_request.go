@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -305,14 +306,25 @@ func codexInstructions(model string) string {
 // streams only, keeps nothing (so its items carry no ids), carries Codex's
 // instructions — the client's own riding first in the input — and rejects
 // the sampling knobs, explicit cache options and any service tier but
-// Fast's and Ultrafast's.
+// Fast's ("fast" sent as "priority") and Ultrafast's.
 func codexBody(body []byte) []byte {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if dec.Decode(&m) != nil || m == nil {
-		return body
+	m, ok := decodeObject(body)
+	if !ok {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if dec.Decode(&m) != nil || m == nil {
+			return body
+		}
 	}
+	if out := codexBodyOf(m); out != nil {
+		return out
+	}
+	return body
+}
+
+// codexBodyOf is codexBody's request from the body's decoded object, or
+// nil if it can't be encoded.
+func codexBodyOf(m map[string]any) []byte {
 	// prompt_cache_options, which pi-ai sends as {"mode":"explicit"}: the
 	// ChatGPT backend turns it away on every model it serves ("is not
 	// supported on this model", 400, tried 2026-10-14 on gpt-5.5,
@@ -321,8 +333,12 @@ func codexBody(body []byte) []byte {
 	for _, k := range []string{"max_output_tokens", "max_completion_tokens", "temperature", "top_p", "previous_response_id", "user", "safety_identifier", "prompt_cache_options"} {
 		delete(m, k)
 	}
-	// Codex's Fast mode sends "priority", its Ultrafast "ultrafast"; any
-	// other tier stays out
+	// Codex's Fast mode sends "priority", its Ultrafast "ultrafast"; its
+	// older word for Fast, "fast", goes as Codex sends it (Archivemylife
+	// on X); any other tier stays out
+	if m["service_tier"] == "fast" {
+		m["service_tier"] = "priority"
+	}
 	if t := m["service_tier"]; t != "priority" && t != "ultrafast" {
 		delete(m, "service_tier")
 	}
@@ -341,15 +357,29 @@ func codexBody(body []byte) []byte {
 	}
 
 	// the client's instructions go first as a developer message, Codex's
-	// in their place — unless they are Codex's, from Codex itself
-	codex := codexInstructions(model)
+	// in their place — unless they are Codex's, from Codex itself. A
+	// Responses Lite turn (Codex 0.165 on) carries its system prompt as
+	// developer items in input and no instructions at all; Codex's added
+	// to it sent the prompt twice, ~4K more input tokens a request
+	lite := strings.TrimSpace(own) == "" && codexLite(m, input)
+	codex := ""
+	if !lite {
+		codex = codexInstructions(model)
+	}
 	if strings.TrimSpace(own) != "" {
 		if firstLine(own) == firstLine(codex) {
 			codex = own
 		} else {
-			input = append([]any{map[string]any{"type": "message", "role": "developer",
-				"content": []any{map[string]any{"type": "input_text", "text": own}}}}, input...)
+			input = append([]any{DeveloperMessage(own)}, input...)
 		}
+	}
+	if codex != "" && InstructionsAfterInput(model) {
+		// GPT-6.2 reads top-level instructions after the input, so they
+		// went uncached every turn; they go first in the input, where
+		// Codex puts its own (BaseInstructionsFragment)
+		input = append([]any{DeveloperMessage(codex)}, input...)
+		codex = ""
+		delete(m, "instructions")
 	}
 	if input == nil {
 		input = []any{}
@@ -365,6 +395,9 @@ func codexBody(body []byte) []byte {
 	// a call's name the backend refuses, in a history another provider's
 	// model wrote, turned the whole request away (codex_names.go)
 	codexToolNames(m)
+	// and a tool's schema the backend's strict mode can't compile, a
+	// oneOf above all, turned it away too (codex_strict.go)
+	codexToolStrict(m)
 	if _, ok := m["parallel_tool_calls"]; !ok {
 		m["parallel_tool_calls"] = true
 	}
@@ -382,7 +415,7 @@ func codexBody(body []byte) []byte {
 	if effort == "none" {
 		delete(m, "include")
 	} else {
-		if reasoning != nil {
+		if reasoning != nil && !lite {
 			if _, ok := reasoning["summary"]; !ok {
 				reasoning["summary"] = "auto"
 			}
@@ -395,9 +428,43 @@ func codexBody(body []byte) []byte {
 	}
 	out, err := json.Marshal(m)
 	if err != nil {
-		return body
+		return nil
 	}
 	return out
+}
+
+// InstructionsAfterInput says model is one OpenAI reads a request's
+// top-level instructions for after its input, not before it: GPT-6.2 and
+// later ("Starting with GPT-6.2, models append top-level instructions
+// after input and bill those tokens at the uncached input rate",
+// developers.openai.com/api/docs/guides/prompt-caching). Sent so, they
+// end the prompt the cache keeps, and from the second turn on what is
+// cached ends where the last turn's input did: on a ChatGPT account
+// gpt-6.2-sol had 1,920 of 8,271 input tokens cached on a third turn with
+// Codex's instructions on top, 6,016 with them first in the input
+// (gpt-6-sol cached 5,632 of 6,843 with them on top). Such a model is
+// sent its instructions as a developer message first in the input, which
+// is where Codex puts its own on every model.
+func InstructionsAfterInput(model string) bool {
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		model = model[i+1:]
+	}
+	g := gptVersionRE.FindStringSubmatch(strings.ToLower(model))
+	if g == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(g[1])
+	minor, _ := strconv.Atoi(g[2]) // "" (gpt-7) is 0
+	return major > 6 || major == 6 && minor >= 2
+}
+
+var gptVersionRE = lazyre.New(`^gpt-(\d+)(?:\.(\d+))?(?:$|-)`)
+
+// DeveloperMessage is text as a Responses developer message, as Codex
+// sends its base instructions in the input.
+func DeveloperMessage(text string) map[string]any {
+	return map[string]any{"type": "message", "role": "developer",
+		"content": []any{map[string]any{"type": "input_text", "text": text}}}
 }
 
 // conversationKey names the conversation a request belongs to, for a client
@@ -577,6 +644,20 @@ func DeclareSearch(body []byte, lite bool) []byte {
 // is taken as Lite, too, when it carries an additional_tools item or asks
 // for reasoning context "all_turns", which Lite requires; the backend takes
 // the item on a request that isn't Lite as well.
+// codexLite says m is a Responses Lite turn: Codex's own, with its tools
+// in an additional_tools item and reasoning over all turns.
+func codexLite(m map[string]any, input []any) bool {
+	if r, _ := m["reasoning"].(map[string]any); r["context"] == "all_turns" {
+		return true
+	}
+	for _, raw := range input {
+		if it, _ := raw.(map[string]any); it["type"] == "additional_tools" {
+			return true
+		}
+	}
+	return false
+}
+
 func declareSearch(m map[string]any, lite bool) bool {
 	input, ok := m["input"].([]any)
 	if !ok {
