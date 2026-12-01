@@ -31,6 +31,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -865,7 +866,11 @@ func affine(scope, mode string, rotate, spread, inOrder, hoursOver bool, in http
 		// Within a turn it stays; Stays: Session and Strict, the user's
 		// own, keep it where it is
 		a.Why = "hours"
-	case at > 0 && pl.order[at].Known && pl.order[at].Used >= provider.SpentShareOf(cs[at].p.Routing) && !pl.order[at].CreditsFirst:
+	case !a.Within && mode == "" && resetPriorityBehind(pl.order, at):
+		// A new turn spends the selected quota before its reset, even
+		// while another account's prompt cache would otherwise keep it.
+		a.Why = "reset-priority"
+	case at > 0 && pl.order[at].spentForRouting(cs[at].p.Routing):
 		// all but used up, and put behind another: first still — the
 		// one key or account it has (#1016), or every one used up — it
 		// doesn't move
@@ -995,7 +1000,7 @@ func standsInFor(c candidate, cs []candidate, order []Weighed) bool {
 		}
 		for _, w := range order {
 			if w.ID == o.rest && w.Model == o.model && w.Fixed == o.effort {
-				if w.Rest != nil || w.Known && w.Used >= provider.SpentShareOf(o.p.Routing) && !w.CreditsFirst {
+				if w.Rest != nil || w.spentForRouting(o.p.Routing) {
 					return true
 				}
 				break
@@ -1093,7 +1098,7 @@ func leastHeldAt(scope, key string, cs []candidate, pl planned, ready bool) ([]c
 	seat := func(c candidate) string { return seatOf(c.who(), c.model, c.effort) }
 	best := -1
 	for i, c := range cs {
-		if pl.order[i].Rest != nil || pl.order[i].Aside || standsIn(pl.order, i) || lastBehind(pl.order, i) || busyBehind(pl.order, i) || ready && i > 0 && !readyForNew(pl.order, i) {
+		if pl.order[i].Rest != nil || pl.order[i].Aside || standsIn(pl.order, i) || resetPreventsPromotion(pl.order, i) || lastBehind(pl.order, i) || busyBehind(pl.order, i) || ready && i > 0 && !readyForNew(pl.order, i) {
 			continue
 		}
 		if best < 0 || held[seat(c)] < held[seat(cs[best])] {
@@ -1128,16 +1133,24 @@ func spendsOn(c candidate) string {
 	return allowances(c.p.Account.UsageAgent())[c.p.Account.User].PoolOf(c.model)
 }
 
+// spentForRouting says whether ordinary routing would keep this candidate
+// for last. Reset priority keeps a candidate eligible while it has quota.
+func (w Weighed) spentForRouting(routing string) bool {
+	return w.Known && w.ResetPriority == nil && !w.CreditsFirst && w.Used >= provider.SpentShareOf(routing)
+}
+
 // readyForNew says whether order[i], behind order[0], is one routing would
 // put a new conversation on: not resting, nor a key for another protocol,
 // nor a fallback while the provider's own model leads, nor used past
-// lowShare unless it spends its credits first (Weighed.CreditsFirst) or
-// is that low on its week alone, which Smart and Use before expiry keep
-// with those that have room (Weighed.WeekLow), nor a key nothing is read
-// of while one whose allowance is known leads (unreadBehind).
+// lowShare unless it has reset priority, spends its credits first, or is
+// that low on its week alone, which Smart and Use before expiry keep with
+// those that have room (Weighed.WeekLow).
 func readyForNew(order []Weighed, i int) bool {
 	w := order[i]
-	return w.Rest == nil && !w.Aside && !standsIn(order, i) && !(w.Known && w.Used >= lowShare && !w.CreditsFirst && !(w.WeekLow && w.Used < usedShare)) && !lastBehind(order, i) && !busyBehind(order, i) && !unreadBehind(order, i)
+	if w.Rest != nil || w.Aside || standsIn(order, i) || resetPreventsPromotion(order, i) || lastBehind(order, i) || busyBehind(order, i) || unreadBehind(order, i) {
+		return false
+	}
+	return !w.Known || w.Used < lowShare || w.ResetPriority != nil || w.CreditsFirst || w.WeekLow && w.Used < usedShare
 }
 
 // unreadBehind says whether order[i] is a key (a relay, an API key: no
@@ -1330,7 +1343,7 @@ func spreadsSessions(mode, routing string) bool {
 func after(cs []candidate, pl planned, at int) ([]candidate, planned) {
 	for d := 1; d < len(cs); d++ {
 		i := (at + d) % len(cs)
-		if pl.order[i].Rest != nil || pl.order[i].Aside || standsIn(pl.order, i) || lastBehind(pl.order, i) || busyBehind(pl.order, i) {
+		if pl.order[i].Rest != nil || pl.order[i].Aside || standsIn(pl.order, i) || resetPreventsPromotion(pl.order, i) || lastBehind(pl.order, i) || busyBehind(pl.order, i) {
 			continue // a turn goes round the keys routed over only
 		}
 		if i > 0 {
@@ -1442,7 +1455,7 @@ var foreignReasoning = lazyre.New(`(?i)invalid_encrypted_content|invalid[ _]encr
 // its later requests there up front, rather than refused and asked again
 // each turn. What the one it moved to sealed itself still goes along, for
 // its cache and its train of thought, and so does what it sealed before,
-// when the conversation comes back to it (sealedWho).
+// when the conversation comes back to it (sealedWho). Only hashes and item types are kept.
 var refusedSeals = struct {
 	sync.Mutex
 	m map[string]sealsRefused // scope|conversation|who → what it refused
@@ -1450,7 +1463,14 @@ var refusedSeals = struct {
 
 type sealsRefused struct {
 	at    time.Time
-	seals map[[sha256.Size]byte]bool
+	seals map[sealRef]bool
+}
+
+// Item type keeps a refused replay seal from also rejecting a compaction
+// that wasn't removed, even if a fixture or upstream reused its ciphertext.
+type sealRef struct {
+	kind string
+	sum  [sha256.Size]byte
 }
 
 // sealedItem is what's read of an input item to tell what it has sealed.
@@ -1465,23 +1485,23 @@ type sealedItem struct {
 // folded into (OpenAI's, when Codex compacts on its own models; magpie's
 // own is text by the time a request is sent). Refused, they go whole;
 // any other item loses its sealed copy alone (withoutItemSeal).
-var sealedKinds = map[string]bool{"reasoning": true, "compaction": true, "compaction_summary": true}
+var sealedKinds = map[string]bool{"reasoning": true, "compaction": true, "compaction_summary": true, "context_compaction": true}
 
-var compactionKinds = []string{"compaction", "compaction_summary"}
+var compactionKinds = []string{"compaction", "compaction_summary", "context_compaction"}
 
 // seals are what is sealed (encrypted_content) in a Responses request's
 // input, item by item (including sealed parts inside agent_message items).
-func seals(body []byte) [][sha256.Size]byte {
+func seals(body []byte) []sealRef {
 	var q struct {
 		Input []sealedItem `json:"input"`
 	}
 	if decodeJSON(body, &q) != nil {
 		return nil
 	}
-	var out [][sha256.Size]byte
+	var out []sealRef
 	for _, it := range q.Input {
 		if it.Enc != "" {
-			out = append(out, sha256.Sum256([]byte(it.Enc)))
+			out = append(out, sealRef{it.Type, sha256.Sum256([]byte(it.Enc))})
 		}
 		if it.Type == "agent_message" {
 			for _, content := range elementsOf(trimJSON(it.Content)) {
@@ -1490,7 +1510,7 @@ func seals(body []byte) [][sha256.Size]byte {
 					EncryptedContent string `json:"encrypted_content"`
 				}
 				if decodeJSON(content, &part) == nil && part.Type == "encrypted_content" && part.EncryptedContent != "" {
-					out = append(out, sha256.Sum256([]byte(part.EncryptedContent)))
+					out = append(out, sealRef{part.Type, sha256.Sum256([]byte(part.EncryptedContent))})
 				}
 			}
 		}
@@ -1502,16 +1522,16 @@ func seals(body []byte) [][sha256.Size]byte {
 // seals taken out of sent, the request it refused, to make left, the one
 // asked in its place.
 func refused(key, who string, sent, left []byte) {
-	kept := map[[sha256.Size]byte]bool{}
+	kept := map[sealRef]bool{}
 	for _, s := range seals(left) {
 		kept[s] = true
 	}
-	noteRefused(key, who, slices.DeleteFunc(seals(sent), func(s [sha256.Size]byte) bool { return kept[s] }))
+	noteRefused(key, who, slices.DeleteFunc(seals(sent), func(s sealRef) bool { return kept[s] }))
 }
 
 // noteRefused notes that who turned away the sealed items of these hashes
 // in the conversation key.
-func noteRefused(key, who string, ss [][sha256.Size]byte) {
+func noteRefused(key, who string, ss []sealRef) {
 	if len(ss) == 0 {
 		return
 	}
@@ -1520,8 +1540,11 @@ func noteRefused(key, who string, ss [][sha256.Size]byte) {
 	defer refusedSeals.Unlock()
 	k := key + "|" + who
 	r := refusedSeals.m[k]
+	// Readers keep a snapshot after releasing the lock. Publish a new map
+	// rather than changing one another request may still be reading.
+	r.seals = maps.Clone(r.seals)
 	if r.seals == nil {
-		r.seals = map[[sha256.Size]byte]bool{}
+		r.seals = map[sealRef]bool{}
 	}
 	for _, s := range ss {
 		r.seals[s] = true
@@ -1564,7 +1587,7 @@ func withoutRefused(key, who string, body []byte) ([]byte, bool) {
 	for _, it := range items {
 		var t sealedItem
 		if decodeJSONView(it, &t) == nil {
-			if t.Enc != "" && r.seals[sha256.Sum256([]byte(t.Enc))] {
+			if t.Enc != "" && r.seals[sealRef{t.Type, sha256.Sum256([]byte(t.Enc))}] {
 				if sealedKinds[t.Type] {
 					changed = true
 					continue
@@ -1575,7 +1598,7 @@ func withoutRefused(key, who string, body []byte) ([]byte, bool) {
 			}
 			if t.Type == "agent_message" {
 				if b, ok := withoutSealedAgentMessage(it, func(c string) bool {
-					return r.seals[sha256.Sum256([]byte(c))]
+					return r.seals[sealRef{"encrypted_content", sha256.Sum256([]byte(c))}]
 				}); ok {
 					it, changed = b, true
 				}
@@ -1604,8 +1627,8 @@ func withoutRefused(key, who string, body []byte) ([]byte, bool) {
 // (attributeSeals). One not known is anybody's, so it goes when refused.
 var sealedWho = struct {
 	sync.Mutex
-	m map[[sha256.Size]byte]sealing
-}{m: map[[sha256.Size]byte]sealing{}}
+	m map[sealRef]sealing
+}{m: map[sealRef]sealing{}}
 
 type sealing struct {
 	who string
@@ -1618,7 +1641,7 @@ const sealedWhoMost = 1 << 16
 
 // noteSealed notes that who sealed ss; a seal already known keeps its
 // sealer, and is seen again now.
-func noteSealed(who string, ss [][sha256.Size]byte) {
+func noteSealed(who string, ss []sealRef) {
 	if who == "" || len(ss) == 0 {
 		return
 	}
@@ -1651,10 +1674,10 @@ func noteSealed(who string, ss [][sha256.Size]byte) {
 
 // othersSeals is ss without what who is known to have sealed: what
 // another sealed, or nobody known.
-func othersSeals(who string, ss [][sha256.Size]byte) [][sha256.Size]byte {
+func othersSeals(who string, ss []sealRef) []sealRef {
 	sealedWho.Lock()
 	defer sealedWho.Unlock()
-	return slices.DeleteFunc(slices.Clone(ss), func(h [sha256.Size]byte) bool {
+	return slices.DeleteFunc(slices.Clone(ss), func(h sealRef) bool {
 		sg, ok := sealedWho.m[h]
 		return ok && sg.who == who
 	})
@@ -1696,11 +1719,11 @@ func refuseOthers(key, who string, sent []byte) (any, all bool) {
 	if !ok {
 		return false, false
 	}
-	kept := map[[sha256.Size]byte]bool{}
+	kept := map[sealRef]bool{}
 	for _, h := range seals(left) {
 		kept[h] = true
 	}
-	out := slices.DeleteFunc(seals(sent), func(h [sha256.Size]byte) bool { return kept[h] })
+	out := slices.DeleteFunc(seals(sent), func(h sealRef) bool { return kept[h] })
 	ss := othersSeals(who, out)
 	noteRefused(key, who, ss)
 	return len(ss) > 0, len(ss) == len(out)

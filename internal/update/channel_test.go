@@ -110,7 +110,7 @@ func TestStableNotesAreAll(t *testing.T) {
 // and GitHub only skips the feed on every channel (coldin04 on X: Daily
 // and Stable asked usemagpie.ai on GitHub only).
 func TestEveryChannelFollowsTheSource(t *testing.T) {
-	t.Setenv("MAGPIE_UPDATE_FEED", "")
+	newFallbackWorld(t, "0.1.4000")
 	for _, c := range []struct {
 		channel string
 		picked  bool
@@ -120,12 +120,12 @@ func TestEveryChannelFollowsTheSource(t *testing.T) {
 			t.Fatalf("%q: Picked %v, Channel %q", c.channel, Picked(), Channel())
 		}
 		sourceFor(t, "")
-		if !fallsBack(context.Background()) || githubOnly() {
-			t.Errorf("%q automatic: fallsBack %v, githubOnly %v", c.channel, fallsBack(context.Background()), githubOnly())
+		if !fallsBack(context.Background(), siteFeed) || githubOnly(siteFeed) {
+			t.Errorf("%q automatic: fallsBack %v, githubOnly %v", c.channel, fallsBack(context.Background(), siteFeed), githubOnly(siteFeed))
 		}
 		sourceFor(t, settings.UpdateSourceGitHub)
-		if fallsBack(context.Background()) || !githubOnly() {
-			t.Errorf("%q GitHub only: fallsBack %v, githubOnly %v", c.channel, fallsBack(context.Background()), githubOnly())
+		if fallsBack(context.Background(), siteFeed) || !githubOnly(siteFeed) {
+			t.Errorf("%q GitHub only: fallsBack %v, githubOnly %v", c.channel, fallsBack(context.Background(), siteFeed), githubOnly(siteFeed))
 		}
 	}
 }

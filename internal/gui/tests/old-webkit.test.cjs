@@ -193,7 +193,8 @@ test("compat.js is the first of the page's own scripts", async () => {
   // navorder.js once a page order is kept, or Settings › Sidebar pages draws;
   // tzshim.js inside boot.js, after bootPrefs, when a time zone is set;
   // passkeys.js when Settings draws Network and sharing in a browser;
-  // the checks above
+  // dictionary-editor.js, surface-resize-editor.js and codex-auth-editor.js
+  // load when their editors open; the checks above
   // still read them. A file some script imports (import("./x.js")) is
   // loaded on demand too: headerpresets.js, navpages.js and pasteread.js
   // were each left out of this list and turned it red on main (#6030)

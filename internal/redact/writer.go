@@ -454,10 +454,11 @@ var pieceNames = map[string]bool{"index": true, "jsonPath": true, "json_path": t
 
 func piecesOf(data []byte) *pieces {
 	p := &pieces{names: map[string]string{}}
-	note := func(path, key, v string) {
+	note := func(path, key, v string) string {
 		if pieceNames[key] {
 			p.names[path] = v
 		}
+		return v
 	}
 	w := walker{in: data, bare: note, fn: func(path, key, s string) string {
 		p.strs = append(p.strs, path)

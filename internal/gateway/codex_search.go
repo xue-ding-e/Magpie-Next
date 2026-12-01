@@ -229,6 +229,10 @@ func (s *Server) alphaSearchAsked(w http.ResponseWriter, r *http.Request, body [
 	var errs []string
 	for _, t := range ts {
 		on, model := t.p, t.model
+		if err := provider.RequireAllowedModel(model); err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
 		who := on.Name + ": "
 		if on.Account != nil {
 			who = "OpenAI (" + on.Account.User + "): "
@@ -262,6 +266,9 @@ func (s *Server) alphaSearchAsked(w http.ResponseWriter, r *http.Request, body [
 		if why, revoked := provider.RevokedSignIn(on.Account, req); revoked {
 			errs = append(errs, who+why)
 			continue
+		}
+		if err := provider.RequireAllowedModel(model); err != nil {
+			return false, err.Error()
 		}
 		res, err := s.client.Do(req)
 		if err != nil {

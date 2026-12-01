@@ -1,6 +1,105 @@
 // The Usage page's code (client.js has its markup and hooks): run after
 // app.js, whose helpers and state it shares, and before start.js shows the
 // first page.
+// Scroll to a requested card, or resume its highlight after a redraw.
+function flashCard(card, target = card, elapsed = 0) {
+  if (target) {
+    // The native menu-bar click has no DOM event; permit this requested scroll.
+    readerScrolls(1000);
+    card.quotaTarget = target.dataset.card || target.dataset.balCard || "";
+    target.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+  card.classList.remove("flash");
+  void card.offsetWidth; // restart even if this card is still highlighted
+  card.classList.add("flash");
+  const animation = card.getAnimations().find((a) => a.animationName === "flash");
+  if (animation) animation.currentTime = elapsed;
+  card.onanimationend = (e) => {
+    if (e.target !== card || e.animationName !== "flash") return;
+    card.classList.remove("flash");
+    delete card.quotaTarget;
+    card.onanimationend = null;
+  };
+}
+
+// A focus refresh rebuilds quota cards. Carry the active animation's time
+// to its replacement, preserving scroll position and the remaining duration.
+// If the redraw would hide the requested card or account that was still
+// in sight, reveal that same target while resuming the highlight.
+function keepQuotaFlash(box) {
+  const view = box.closest(".view"), scroll = view?.scrollTop;
+  const flashes = [...box.querySelectorAll(".subscription-card.flash, .pq-card.flash")].flatMap((card) => {
+    const animation = card.getAnimations().find((a) => a.animationName === "flash");
+    if (!animation) return [];
+    const selector = card.matches(".pq-card") ? `.pq-card[data-card="${CSS.escape(card.dataset.card)}"]`
+      : `.subscription-card[data-provider="${CSS.escape(card.dataset.provider)}"]`;
+    const target = card.quotaTarget;
+    return [{ selector, target, elapsed: animation.currentTime || 0,
+      inView: target && view && quotaTargetVisible(quotaFlashTarget(card, target), view) }];
+  });
+  return () => {
+    if (flashes.length && view) view.scrollTop = scroll;
+    for (const { selector, target, elapsed, inView } of flashes) {
+      const card = box.querySelector(selector);
+      if (!card) continue;
+      card.quotaTarget = target;
+      const anchor = quotaFlashTarget(card, target);
+      flashCard(card, inView && !quotaTargetVisible(anchor, view) ? anchor : null, elapsed);
+    }
+    if (flashes.length && view) readerLeaves(view);
+  };
+}
+
+function quotaFlashTarget(card, id) {
+  if (!id || card.dataset.card === id || card.dataset.balCard === id) return card;
+  const name = CSS.escape(id);
+  return card.querySelector(`[data-card="${name}"], [data-bal-card="${name}"]`) || card;
+}
+
+function quotaTargetVisible(target, view) {
+  const r = target.getBoundingClientRect(), v = view.getBoundingClientRect();
+  return r.top >= v.top - 1 && r.bottom <= v.bottom + 1;
+}
+
+// Keep the request until quota data has produced the target's DOM node.
+function focusQuotaCard() {
+  if (!quotaFocus) return;
+  if (performance.now() > quotaFocusUntil) { quotaFocus = ""; return; }
+  const box = mode === "panel" ? $("#panelQuota") : $("#subscriptionUsage");
+  if (mode === "panel") setPanelTab("usage");
+  else if (view !== "usage" || magpie.call("usage", "tab") !== "usage") return;
+  const id = CSS.escape(quotaFocus);
+  // a key's balance shown on its plan's card (keyCards): that card
+  const target = box.querySelector(`[data-card="${id}"]`) || box.querySelector(`[data-bal-card="${id}"]`) || box.querySelector(`[data-provider="${id}"]`);
+  // The one asked for is unfolded and opened in full.
+  const quota = quotas?.find((q) => trayCardID(q) === quotaFocus);
+  if (quota?.user && window.setQuotaAllFolded?.(quota.provider, false)) return;
+  if (quota?.user && !usageAcctOpen(quota, quotas.filter((q) => q.user && q.provider === quota.provider))) {
+    setUsageAccts([quota], true);
+    return; // the redraw queues focus once the account is visible
+  }
+  if (!target) {
+    if (quotas && !quotasLoading) quotaFocus = "";
+    return;
+  }
+  quotaFocus = "";
+  flashCard(target.closest(".subscription-card, .pq-card"), target);
+}
+
+// Go calls this when a menu-bar quota cell opens the panel.
+function panelQuotaFocus(id) {
+  if (mode !== "panel") return;
+  quotaFocus = id;
+  quotaFocusUntil = performance.now() + 5000;
+  // a cell for a subscription the tab hides shows its card all the same
+  panelPeek = id;
+  panelArranging = false;
+  setPanelTab("usage");
+  quotasOpened(); // the cell clicked opens them (#1588)
+  renderPanelQuota();
+  requestAnimationFrame(focusQuotaCard);
+}
+
 let usageHidOpen = false; // the hidden agents shown under their line
 
 // What was read back from the archive, by "<date>/<id>": the archive's
@@ -1479,7 +1578,17 @@ async function hideUsageAgent(id, hide) {
   state.settings = { ...prev, usageAgentsHidden: agentsHidden };
   const again = () => {
     if (!usage) return;
+    const v = $("#view-usage"), line = $("#usageAgentsHid .us-hidline");
+    const clicked = !hide && held?.v === v && line.offsetParent;
+    const at = clicked ? line.getBoundingClientRect().top : null;
     renderUsage();
+    // A row put back above the hidden section leaves its disclosure in
+    // place, even if the page was at its top before the click.
+    if (at !== null && line.offsetParent) {
+      held = null;
+      v.scrollTop += line.getBoundingClientRect().top - at;
+      readerLeaves(v);
+    }
     // the focus stays on the list: the row put back, else the hidden line
     const to = hide ? $("#usageAgentsHid .us-hidline") : $(`#usageAgents .row.stat[data-id="${CSS.escape(id)}"] .us-more`);
     (to && !to.closest("[hidden]") ? to : null)?.focus({ preventScroll: true });
@@ -5917,6 +6026,34 @@ if (mode === "window" && params.get("view") === "usage") {
   const u = new URL(location.href);
   for (const k of ["tab", "provider", "agent", "computer", "card", "purpose", "via", "period"]) u.searchParams.delete(k);
   history.replaceState(null, "", u);
+}
+
+// a switch of the card's, kept for the next time the panel opens
+function panelUseSeg(cls, opts, cur, key, set) {
+  const s = el("div", cls);
+  for (const [id, name] of opts) {
+    const b = el("button", "opt" + (id === cur ? " on" : ""), t(name));
+    b.onclick = () => {
+      if (id === cur) return;
+      set(id);
+      try { localStorage.setItem("magpie." + key, id); } catch {}
+      renderPanelUse();
+    };
+    s.append(b);
+  }
+  return s;
+}
+
+// Draw a total and its detail as they appear in the tray's Usage card.
+function panelUseTotal(tot, label, value, sub, cls, subCls, full) {
+  const b = el("div", "blk");
+  if (full) b.title = full;
+  // a value in parts (an array) keeps each whole, wrapping between them
+  const v = el("span", "v" + (cls ? " " + cls : "") + (Array.isArray(value) ? " parts" : ""), Array.isArray(value) ? undefined : value);
+  if (Array.isArray(value)) value.forEach((x, i) => v.append(...(i && /^\s/.test(x) ? [" "] : []), el("span", "", x.trim())));
+  b.append(el("span", "k", t(label)), v);
+  if (sub) b.append(el("span", "sub" + (subCls ? " " + subCls : ""), sub));
+  tot.append(b);
 }
 
 // The tray panel's Allowances tab leaves out what this page hides

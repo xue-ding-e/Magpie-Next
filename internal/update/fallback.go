@@ -15,6 +15,10 @@ import (
 	"github.com/yetone/magpie/internal/source"
 )
 
+// This reader preserves upstream's signed-feed transport contract for
+// isolated tests. Latest and LatestEvery use Next's source-bound manifest;
+// neither a failed Next check nor an ambient variable can reach this feed.
+//
 // A network that lets github.com through and nothing else (a company's
 // allow list: ssharpcc on X) can't reach usemagpie.ai's feed. When the
 // default feed fails, the newest release is read from GitHub itself:
@@ -60,15 +64,15 @@ var (
 
 // fallsBack says whether a failed feed goes on to GitHub: the default
 // feed, on every channel, and not an ask already cancelled.
-func fallsBack(ctx context.Context) bool {
-	return ctx.Err() == nil && Feed() == siteFeed && Source() == ""
+func fallsBack(ctx context.Context, feed string) bool {
+	return ctx.Err() == nil && fixtureEndpoint(feed) && feed == siteFeed && fixtureEndpoint(githubAPI) && fixtureEndpoint(githubWeb) && Source() == ""
 }
 
 // githubOnly says whether the release is read from GitHub alone, with no
 // try at the feed: Settings' GitHub only, on the default feed, on every
 // channel (Stable's and Daily's pick read from GitHub too).
-func githubOnly() bool {
-	return Feed() == siteFeed && Source() == settings.UpdateSourceGitHub
+func githubOnly(feed string) bool {
+	return fixtureEndpoint(feed) && feed == siteFeed && fixtureEndpoint(githubAPI) && fixtureEndpoint(githubWeb) && Source() == settings.UpdateSourceGitHub
 }
 
 // githubLatest is channel's release as GitHub gives it, verified: the

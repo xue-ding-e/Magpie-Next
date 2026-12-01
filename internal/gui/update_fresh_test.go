@@ -88,7 +88,7 @@ func freshUpdater(t *testing.T, exe bool) *updater {
 	}
 	old := updates
 	updates = u
-	t.Cleanup(func() { updates = old })
+	t.Cleanup(func() { u.loops.Wait(); updates = old })
 	if pending.Load() == nil {
 		pending.Store(&handover{})
 		t.Cleanup(func() { pending.Store(nil) })
@@ -244,6 +244,11 @@ func TestRestartTakesTheNewestOut(t *testing.T) {
 	quick(t, busy, u)
 	waitRecheck = (*updater).recheck
 	f := newFreshFeed(t)
+	// Join the restart wait before the fixture restores the process version.
+	t.Cleanup(func() {
+		u.cancelWait()
+		u.loops.Wait()
+	})
 	u.checkByClock()
 	if j := u.json(); j.State != "ready" || j.Latest != "0.1.11" || f.downloads.Load() != 1 {
 		t.Fatalf("the clock's check: %+v, %d downloads", j, f.downloads.Load())
@@ -359,6 +364,11 @@ func TestRestartPutsInTheClickedDownload(t *testing.T) {
 	quick(t, busy, u)
 	waitRecheck = (*updater).recheck
 	f := newFreshFeed(t)
+	// Join the restart wait before the fixture restores the process version.
+	t.Cleanup(func() {
+		u.cancelWait()
+		u.loops.Wait()
+	})
 	downloadsOnClick(t)
 	u.check()
 	if j := u.json(); j.State != "found" || j.Latest != "0.1.11" {
@@ -438,6 +448,11 @@ func TestRestartClickOutlastsASlowFeed(t *testing.T) {
 	quick(t, busy, u)
 	waitRecheck = (*updater).recheck
 	f := newFreshFeed(t)
+	// Join the restart wait before the fixture restores the process version.
+	t.Cleanup(func() {
+		u.cancelWait()
+		u.loops.Wait()
+	})
 	oldTicks, oldTick := recheckTicks, recheckTick
 	recheckTicks, recheckTick = 3, time.Millisecond
 	t.Cleanup(func() { recheckTicks, recheckTick = oldTicks, oldTick })

@@ -43,8 +43,15 @@ func TestWindowsOnArmUpdatesToArm64(t *testing.T) {
 		onSystem(t, c.os, c.arch, false)
 		emulated = func() bool { return c.em }
 		GUI = c.gui
-		if got := BinaryAsset(); got != c.bin {
-			t.Errorf("%s/%s emulated=%v gui=%v: BinaryAsset = %s, want %s", c.os, c.arch, c.em, c.gui, got, c.bin)
+		if got := upstreamBinaryAsset(); got != c.bin {
+			t.Errorf("%s/%s emulated=%v gui=%v: upstream binary = %s, want %s", c.os, c.arch, c.em, c.gui, got, c.bin)
+		}
+		nextName := "magpie-next-cli.exe"
+		if c.gui {
+			nextName = "Magpie-Next.exe"
+		}
+		if got := BinaryAsset(); got != nextName {
+			t.Errorf("Next asset is %s, want %s", got, nextName)
 		}
 	}
 }
@@ -80,7 +87,7 @@ func TestWindowsOnArmInstallsArm64Exe(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("1.0 for x64"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	staged, err := stageBinaryFor(context.Background(), rel.Assets[BinaryAsset()], exe)
+	staged, err := stageBinaryFor(context.Background(), rel.Assets[upstreamBinaryAsset()], exe)
 	if err != nil {
 		t.Fatal(err)
 	}

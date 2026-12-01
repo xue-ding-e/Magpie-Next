@@ -31,6 +31,7 @@ function page(m = "window") {
     const el = () => ({ dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {} });
     function renderQuotas() {}
     function loadUpstream() {}
+    function panelAccounts() {}
     function status(x) { errors.push(x); }
     function statusErr(x) { status(x.message, "err"); }
     const NO_SCROLL = { preventScroll: true };

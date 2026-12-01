@@ -1131,11 +1131,16 @@ func TestForeignSealedAgentMessageFailoverToCodex(t *testing.T) {
 		t.Fatalf("turn 2 failover to codex: %d %s", code, body)
 	}
 	codexMu.Lock()
-	if len(codexBodies) != 2 {
-		t.Fatalf("codex attempts on turn 2 = %d, want 2 (initial 400 + single stripped retry)", len(codexBodies))
+	// Each refusal identifies one item. Keep the other message intact until
+	// the server names it too, then remember both for the next turn.
+	if len(codexBodies) != 3 {
+		t.Fatalf("codex attempts on turn 2 = %d, want the original and two named repairs", len(codexBodies))
 	}
-	if strings.Contains(codexBodies[1], "gAAAAASealedReasoningA") || strings.Contains(codexBodies[1], "gAAAAASealedMsgA") || !strings.Contains(codexBodies[1], "left out") {
-		t.Fatalf("turn 2 retry body still had foreign seals or missed note: %s", codexBodies[1])
+	if strings.Contains(codexBodies[1], "gAAAAASealedReasoningA") || !strings.Contains(codexBodies[1], "gAAAAASealedMsgA") {
+		t.Fatal("the first repair changed more than the named reasoning item")
+	}
+	if strings.Contains(codexBodies[2], "gAAAAASealedReasoningA") || strings.Contains(codexBodies[2], "gAAAAASealedMsgA") || !strings.Contains(codexBodies[2], "left out") {
+		t.Fatal("the second repair did not preserve the message with its missing-content notice")
 	}
 	codexBodies = nil
 	codexMu.Unlock()

@@ -1314,6 +1314,8 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		webPage.Store(true)
 	}
 	mux := http.NewServeMux()
+	codexAuthRoutes(mux, w)
+	localDictionaryRoutes(mux)
 	page := devPage(revalidated(http.FileServer(http.FS(staticFS()))))
 	markRoutes(mux, page)
 	mux.Handle("/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -1436,6 +1438,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		// and the accent and wallpaper of the user's own (appearance.go),
 		// drawn before the first paint
 		boot["look"] = lookKey(s)
+		boot["fixedUpdateSource"] = true
 		// and the time zone this magpie is set to (Settings' timeZone,
 		// JackyFill on X), the page's from the first line: tzshim.js
 		// puts Date and Intl in it, after bootPrefs, below

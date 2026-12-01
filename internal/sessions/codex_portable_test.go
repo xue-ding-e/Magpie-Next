@@ -398,7 +398,7 @@ func TestPortCodexRolloutsKeepsBytePlaces(t *testing.T) {
 func TestPortCodexRolloutsLongerLine(t *testing.T) {
 	for _, c := range []struct{ name, summary, want string }{
 		{"short", "short", "short"},
-		{"cut", "keep this" + strings.Repeat(`"`, 3000) + "the end", shortHeading + "\nkeep this"},
+		{"too long", "keep this" + strings.Repeat(`"`, 3000) + "the end", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			lines := portRolloutLines(c.summary)
@@ -412,6 +412,14 @@ func TestPortCodexRolloutsLongerLine(t *testing.T) {
 				t.Fatalf("lines end at %v, were at %v", after, before)
 			}
 			got := readRollout(t, path)
+			if c.want == "" {
+				for _, i := range []int{2, 3} {
+					if got[i] != lines[i] {
+						t.Fatalf("a summary too long to represent in full changed at record %d", i)
+					}
+				}
+				return
+			}
 			for i, l := range got {
 				if strings.Contains(l, `"encrypted_content":"magpie1:`) {
 					t.Errorf("line %d still has magpie's item: %.300s", i, l)
@@ -429,27 +437,17 @@ func TestPortCodexRolloutsLongerLine(t *testing.T) {
 				if !strings.HasPrefix(text, c.want) {
 					t.Errorf("line %d's %s is %.200q, want it to begin %q", i, at, text, c.want)
 				}
-				if c.name == "cut" && (!strings.HasSuffix(text, "…") || strings.Contains(text, "the end")) {
-					t.Errorf("line %d's summary isn't cut: %.200q…%.50q", i, text, text[max(0, len(text)-50):])
-				}
 			}
 		})
 	}
 }
 
-// An item with no id and a summary of a word has no message as short as
-// it: it is retired as a type Codex never sends, never left to be sent.
-func TestFitShorterRetires(t *testing.T) {
+// An item that cannot hold a complete portable message keeps its original bytes.
+func TestFitShorterKeepsOriginal(t *testing.T) {
 	line := []byte(`{"timestamp":"2026-10-20T07:40:02.551Z","type":"response_item","payload":{"type":"compaction","encrypted_content":"` + codexsummary.Encrypted("ok") + `"}}` + "\n")
-	out, ok := fitShorter(line, false)
-	if !ok || len(out) != len(line) {
-		t.Fatalf("got %q, %v", out, ok)
-	}
-	if got := gjson.GetBytes(out, "payload.type").String(); got != retiredItem {
-		t.Errorf("type %q, want %q: %s", got, retiredItem, out)
-	}
-	if gjson.GetBytes(out, "timestamp").String() != "2026-10-20T07:40:02.551Z" {
-		t.Errorf("the line's head changed: %s", out)
+	out, changed := fitShorter(line, false)
+	if changed || string(out) != string(line) {
+		t.Fatalf("a summary that cannot fit was changed: %q", out)
 	}
 }
 

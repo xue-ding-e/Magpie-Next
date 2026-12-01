@@ -1,5 +1,159 @@
 # Gateway routing and fallback
 
+## Foreign sealed history
+
+Native Codex forwarding and relays configured `codex=as-sent` carry output
+token replay. Other vendors keep upstream's `forVendor` request fitting.
+Responses history can carry another account's encrypted reasoning and
+compaction, and Codex's output token replay can also seal messages, function
+calls and searches. A refusal naming an input item is handled before any
+whole-history fallback: only the named reasoning or foreign compaction is
+removed; a named message or call keeps its contents, ids and arguments, losing
+only `encrypted_content`. Other items, including the target account's own
+reasoning, stay as sent. An item-not-found refusal still removes only that
+item. A named item absent from the input causes no unrelated history to be
+removed (`withoutUnreadable` in [`codex_backend.go`](../../internal/gateway/codex_backend.go),
+`withoutNamedSeal` in [`sealed.go`](../../internal/gateway/sealed.go)).
+
+When a decryption refusal identifies no complete item id, the retry removes
+reasoning and the replay seals on other items (`withoutSeals`), preserving the
+messages and calls themselves. On a routed request, a compaction remains a
+separate recovery step: it goes only if still refused and neither a native
+checkpoint nor the provider's native compaction setting protects it
+(`withoutCompaction`, `compactionKinds`). A named native compaction is protected
+by the same rule. Recovery remains bounded and happens before any reply is
+passed to the caller.
+
+Only seals actually removed by a recovery are remembered. The memory is scoped
+to the routing scope, conversation and target key or account, keeping item types
+and ciphertext hashes, never the ciphertext. Later turns remove those same
+refused reasoning/compaction items or just the seal on a replayed message/call;
+new seals from the target account and other conversations or accounts stay
+unchanged (`refusedChanges`, `withoutRefused` in
+[`affinity.go`](../../internal/gateway/affinity.go)). Published snapshots are
+immutable while concurrent requests read them. Native Codex forwarding also
+remembers repairs, scoped to the backend and conversation and to the sign-in
+actually carried by the caller (an irreversible credential hash) or the explicit
+account signing the request, rather than guessing from the machine's saved
+Codex sign-in. This memory expires with the existing affinity retention and is
+not persisted across gateway restarts.
+
+The request-scoped privacy masker also shares its budget across video prompt
+fields and Jev state when only a local exception list is configured. A nonempty
+masking list is not required to establish that scope (`DictionaryRequest` in
+[`dictionary.go`](../../internal/redact/dictionary.go)); the local dictionary's
+limits and exception rules are documented in
+[local masking](gateway-middleware.md#next-local-literal-lists).
+
+ChatGPT Codex transport removes each input item's own
+`internal_chat_message_metadata_passthrough` before signing and compression.
+This is desktop bookkeeping, retained in the client's history and local request
+inspection; forwarding it can make ChatGPT return only `{"detail":"Bad Request"}`.
+The native Codex path and routed Codex accounts use `responsesWireBody` in
+[`responses_wire.go`](../../internal/gateway/responses_wire.go). Notification
+contents, call IDs, tool inputs, seals, and occurrences of the same key inside
+user data are preserved. `TestCodexDesktopMetadataDoesNotReachBackend` exercises
+native and routed forwarding without a retry, and
+`TestResponsesWireMetadataScopeAndIdentity` guards scope and number precision.
+Other Responses providers retain the upstream per-member fallback for
+unsupported bookkeeping fields (`passthrough_refused.go`).
+
+For local investigation, `MAGPIE_SEAL_DIAG` opts native and routed Codex forwarding into
+[`seal_diag.go`](../../internal/gateway/seal_diag.go): selected 400/404 recovery
+refusals, routed account HTTP errors before normalisation, and the native call's final HTTP error record the upstream refusal
+text and input item type/seal counts. Request contents and seals are not copied;
+the refusal text itself is retained as received and can contain upstream error
+details. The path must be absolute, through `appdir.Getenv`. New files use 0600;
+existing files must be regular, not symlinks, and on Unix must have no group or
+other permissions. The opened handle and path identity are checked before an
+append; diagnostics neither truncate files nor change their permissions.
+Windows uses the chosen directory's inherited ACL, which is not independently
+verified here. An unusable output is skipped without changing request routing.
+The test sandbox clears the variable through `agentenv.Vars`.
+
+## Next additions over upstream routing
+
+A provider's optional `resetPriority` (`hours`, `window`, `order`) prefers
+accounts and quota-bearing keys whose selected quota resets within that many
+hours, including the boundary. It is off by default; enabling it defaults to
+weekly quota. `window` selects `week` (7 days), `month` (28–31 days), `day`
+(24 hours), `short` (a known span below 24 hours), or `any` (any span with a
+known reset). An eligible account can use its last 2% before the reset.
+Any active window at 100% that applies to the requested model rules the
+account out of reset priority, even if another window still has quota.
+Unknown or passed resets and windows for other models do not qualify.
+Without a qualifying available candidate, the original routing applies.
+Requests still respect usage caps, disabled accounts, model restrictions
+and rests.
+
+The preferred candidates are routed as a pool of their own using the provider's
+current strategy, including rotation and weights. `order: "soonest"` puts the
+earliest matching reset first, with the current strategy breaking ties.
+Concurrent requests respect the same priority. Other candidates remain
+available for failover. A routing group keeps its ordinary ordering across
+providers. When it pools a provider's accounts with other members, the
+preferred accounts advance to that provider's first position in the
+group's order. The other accounts keep their relative order. An empty
+priority queue leaves the group's ordering intact. Automatic
+affinity follows the priority at a new turn; an ongoing tool loop and explicit
+Session or Strict affinity retain their account. The routing trace carries
+the selected reset and explains a new turn leaving its previous account.
+See [`provider/reset_priority.go`](../../internal/provider/reset_priority.go),
+[`gateway/reset_priority.go`](../../internal/gateway/reset_priority.go), and
+`TestResetPriority*` in the provider and gateway packages.
+
+The provider editor's Advanced section, beside Routing, stages the policy and
+applies it with Save; Cancel drops it. A Save omitting `resetPriority` preserves
+the existing value, while `{ "hours": 0 }` clears it. `hours` is finite and
+between 0 and 8760; a positive fractional hour is allowed. The CLI equivalent
+is `magpie provider set <id> reset-priority=24h,week,soonest`, or
+`reset-priority=off`. Browser coverage is in
+[`routing-save.test.cjs`](../../internal/gui/tests/routing-save.test.cjs), in
+all five languages and both engines.
+
+An empty `settings.allowedModels` keeps upstream's unrestricted routing. A
+nonempty list restricts outbound requests to exact model names as sent to the API;
+the chosen candidate and the model actually sent must both be allowed. A local
+policy rejection returns 403 without cooling a healthy account or marking the
+classifier unavailable. Another allowed candidate can still be tried. The policy
+also covers native Codex, classifier, search, media and provider-owned probes;
+Gemini/Vertex URLs and multipart model fields are checked where those protocols
+carry the model. Claude interactive mode cannot establish the model of its own
+quota probe, so a nonempty exact policy rejects that path rather than silently
+changing the user's selected mode. See
+[`provider/model_policy.go`](../../internal/provider/model_policy.go) and
+[`gateway/model_policy.go`](../../internal/gateway/model_policy.go).
+
+Next's Codex relay effort override is live: it can replace the stale effort of an
+already-running session. Clearing the override restores the request's choice.
+`ultra` remains the user's saved choice and becomes `max` only for the native API.
+Upstream's borrowed dated-model efforts and its current model catalog remain in
+use. OpenCode requests retain upstream's client version, headers, tools and
+session handling; only the missing DeepSeek Flash defaults and burst-session
+recognition are added. Explicit request parameters and exact numeric values are
+preserved. The Codex compaction-replay conversion also decodes tool outputs with
+`UseNumber` so a rewritten summary does not round unrelated nested integers or
+reject large exponent forms.
+
+An accepted subagent model replacement gives the Routing request, stage,
+panel, replay and context heading the latest attempt's model, including a
+fallback. Before an attempt, those labels show the selected replacement.
+The request record and explanation retain the original requested model.
+A kept replacement shows that requested model and its reason. Context and
+replay refresh keys include the displayed model so a new attempt updates
+the label even when token counts are unchanged. The shared context card
+accepts a display model through its options. See `requestModel` in
+[`client.js`](../../internal/gui/assets/plugins/routing/client.js), `ctxCard` in
+[`context.js`](../../internal/gui/assets/context.js), and
+[`routing-subagent-used-model.test.cjs`](../../internal/gui/tests/routing-subagent-used-model.test.cjs).
+
+[`mtls.Store.ServerCert`](../../internal/mtls/mtls.go) encodes internationalized
+computer and DNS names as IDNA ASCII labels in the server certificate's DNS SANs,
+including wildcard suffixes. The display common name keeps the original text;
+ordinary ASCII DNS names and IP SANs retain their existing behavior. An invalid
+internationalized DNS name fails certificate creation. This lets HTTPS start on
+Windows machines whose computer name contains Chinese or other non-ASCII text.
+
 The gateway is magpie's local LLM endpoint (`127.0.0.1:3425` by default). It
 serves Chat Completions, Responses, Anthropic Messages and Gemini. It finds
 the provider, key or account and model for each request. When the upstream
@@ -66,6 +220,26 @@ goes to its model (`AutoStandIn`); a group of one that one of the user's
 holds keeps it on until taken out (`foundHeld`, as `SetAutoGroups` does;
 `TestAutoGroupsOfOne`).
 
+
+
+ChatGPT Responses requests through Codex's sign-in or the account pool remove
+desktop bookkeeping from replayed input items before signing and sending the
+body (`responsesWireBody`). A regular turn stays a turn at any size the
+gateway accepts. If ChatGPT refuses at least 899,968 decoded bytes with the
+exact bare HTTP 400 from #6214, the gateway can retry once with shorter text
+in older tool outputs, when that fits within 800 KiB. The latest user turn,
+tool pairing and encrypted checkpoints stay intact. A request that still
+cannot be sent this way reports a size refusal.
+Streaming Codex clients receive `response.failed` with
+`context_length_exceeded`, so Codex can request compaction through its own
+lifecycle. A routed Magpie summary that hits the same refusal uses the bounded
+text fallback in `codexCompact`. Explicit native compaction can retry once in
+its original protocol with a bounded text transcript when there is no native
+checkpoint to preserve. Previously saved Magpie summaries are restored on replay
+by `codexInputAs`. The relay that serves still-open Codex threads after the
+gateway exits also removes desktop bookkeeping before forwarding. See
+[`TestCodexLongTurnContinues`](../../internal/gateway/codex_long_turn_test.go)
+and `TestCodexBareByteCapCanCompactAndResume`.
 ## Responsibilities and sources of truth
 
 | Part | Responsibility | Source |
@@ -370,7 +544,7 @@ the key's leaves the call as asked, with a log line (`compactRefused`).
    - A model set for Antigravity CLI's subagents (`settings.AgySubagentModel`, the Agents page's Antigravity CLI "subagent model", songlairui on X) is put on an agy Gemini request that names a bare `gemini-…` model, with no `/` (`agySubagentPick` in [`agy_subagent.go`](../../internal/gateway/agy_subagent.go)): on magpie's launch agy's subagents and swarm workers ask only for its own Gemini models (see [agent wiring](agent-wiring.md)), which were a 404 unless a provider of the user's served that name. The lead's own turns on a custom model name its `provider/model` and are left alone; one the user put on a built-in Gemini through agy's `/model` is moved too, since its request can't be told from a subagent's (the headers are the same). The thinkingLevel agy asked goes with it (`agyLevelAsked`), so the row's effort applies only when none was asked. The model set must be served (`provider.Unserved`), enabled, and allowed to a gateway key held to some models; otherwise the request goes on the model asked for and the route trace says why (`Route.Subagent`, `subagentWhy`). `Route.Model` keeps the name agy asked for. The setting is read on each request, and a provider renamed since is read by its new id (`RenamedRef`). Every other agent's `gemini-…` request goes as it asks.
    - A model set for Claude Code's subagents (`env.CLAUDE_CODE_SUBAGENT_MODEL` in a settings file routed through this gateway, read on each such turn by `agent.ClaudeSubagent`: `~/.claude/settings.json`, the `claude-magpie` launch file, then on Windows a WSL distro's) is put on the tool turns of its built-in Explore and Plan, which declare `model: "inherit"` and so ask for the lead's model whatever is set (#7176; `claudeSubagentPick` in [`claude_subagent.go`](../../internal/gateway/claude_subagent.go)). Such a turn is one from `claude` with `x-claude-code-agent-id` that offers tools and whose system prompt carries Explore's or Plan's opening, as Claude Code 2.1.327 sent them (`testdata/claude_subagents`). general-purpose already asks for the model set, and a custom agent's own `model:` line is kept, so neither is touched; a model the lead's Agent call names for Explore or Plan is moved too, since the request doesn't tell it from the lead's. The set effort (`<model>:<level>`) goes with it, the lead's effort not. A model set that isn't served, is disabled or that the gateway key may not use keeps the turn on the model asked, and the trace says why, as Desktop's pick does (`Route.Subagent`, `subagentWhy`); `Route.Model`, the ledger's `Requested` and `count_tokens` follow it the same way. A lead's turn costs a header read; a subagent's other than these reads no settings. A named gateway key with Claude Code's User-Agent reads as `claude-cli`, not `claude`, so its client's settings, not on this computer, aren't asked.
    - Desktop's subagent effort (`settings.DesktopSubagentEffort`, `desktopSubagentEffort` in [`desktop_subagent.go`](../../internal/gateway/desktop_subagent.go)) applies to the same subagent tool turns, independently of model replacement. Empty leaves requests unchanged. Set, it takes the place of a request model's effort suffix before the existing attempt-level effort fitting: a member fixed at an effort wins, then this pick fitted within group/model levels, then the turn's or request's effort. `withFixedEffort` can enable reasoning when it was disabled, or disable it with `none` on a model that supports that level; a reasonless model is still sent no reasoning fields. `countTokens` applies the pick after restoring any unmasked body. `Route.Effort` keeps the incoming effort, `Route.SubagentEffort` the configured pick, and each try and usage record the level actually sent; the Routing story explains the configured pick even when no model was replaced. A nonempty model pick already classifies the turn, so the effort check reuses it; empty effort costs only a held-settings read. The next request takes a changed or cleared effort without a Desktop restart.
-   - Every Claude Code subagent's turn, Desktop's or a terminal's, moved or not, keeps its `x-claude-code-agent-id` in `Route.SubagentID` (`subagentTurnOf` in [`desktop_subagent.go`](../../internal/gateway/desktop_subagent.go)): a request with the id that offers tools and names no kind, the turn the two settings above take. Claude Code 2.1.295 sends the id from any agent context but the main one; its `x-claude-code-request-class` and `x-claude-code-agent-type` hints go only to a first-party base URL or with `CLAUDE_CODE_GATEWAY_HINT_HEADERS`, so magpie doesn't get them. A Desktop pick or effort that found the turn is trusted, so the body isn't decoded again, and a request without the id isn't decoded at all. The Routing page tags it as Codex's subagents are (`tagKind` in [`routing.js`](../../internal/gui/assets/routing.js)): in the request list, the story, the replay and the tray panel, with the reason `kindWhy` gives Codex's. `Kind` stays empty, so its purpose stays unmarked in the Purpose filter, as in the ledger and on the Usage page. The ledger's `Subagent` keeps the same id, and also marks a subagent's tool-less helper calls, which aren't tagged. A route recorded before this has no id and no tag.
+   - Every Claude Code subagent's turn, Desktop's or a terminal's, moved or not, keeps its `x-claude-code-agent-id` in `Route.SubagentID` (`subagentTurnOf` in [`desktop_subagent.go`](../../internal/gateway/desktop_subagent.go)): a request with the id that offers tools and names no kind, the turn the two settings above take. Claude Code 2.1.295 sends the id from any agent context but the main one; its `x-claude-code-request-class` and `x-claude-code-agent-type` hints go only to a first-party base URL or with `CLAUDE_CODE_GATEWAY_HINT_HEADERS`, so magpie doesn't get them. A Desktop pick or effort that found the turn is trusted, so the body isn't decoded again, and a request without the id isn't decoded at all. The Routing page tags it as Codex's subagents are (`tagKind` in [`routing.js`](../../internal/gui/assets/plugins/routing/client.js)): in the request list, the story, the replay and the tray panel, with the reason `kindWhy` gives Codex's. `Kind` stays empty, so its purpose stays unmarked in the Purpose filter, as in the ledger and on the Usage page. The ledger's `Subagent` keeps the same id, and also marks a subagent's tool-less helper calls, which aren't tagged. A route recorded before this has no id and no tag.
    - A request a stand-in of magpie's put on another model than the agent named keeps that model and the rule in `Route.Moved` (`ModelMove{To, Why}` in [`trace.go`](../../internal/gateway/trace.go), set by `move` in `serve`): Claude Desktop's moves (`desktopMove` in [`desktop.go`](../../internal/gateway/desktop.go): `desktop-title`, `desktop-check`, `desktop-gone`, each with a `-first` form when it went to the first model listed for want of a chat turn or a menu pick, `desktop-tier`, `desktop-search`, `desktop-beside`, `desktop-aside`), `classifier`, `claude-tier`, `stand-in` (the agent's config), `codex-turn` (`codexMemoryStandIn`), `dsh-compact` (`dshCompactTo` in [`dsh_compact.go`](../../internal/gateway/dsh_compact.go): DeepSeek Harness's compaction, known by compaction-basic's ask in `compactAsks` since its llm-pi-ai routes send no `x-deepseek-harness-compact`, goes on `settings.DshCompactModel` when it is enabled, served by its exact id and allowed to the key, else stays as asked with a log line; Musikrv77852 on X, #5395, `TestDshCompactMoved`), `codex-suggestions` (`codexSuggestionsTo`, above), `dsh-compact-rested` (`dshCompactElsewhere`, the same file: a compaction DeepSeek Harness asks on the model it switches away from, before a turn on another, that no compaction model took, whose provider has every key or account out of its allowance or held for a while (`quotaHeld`, `timedHeld`), goes on the same model from another provider, the one with the widest window that is served, allowed to the key and not resting itself (`provider.AutoGroupOf`); dsh fails the switch over a refused compaction, so a WorkBuddy rate limit held every model the user switched to, Trae CN's included (qtwaiter on X, `TestDshCompactLeavesRestedProvider`, `TestDshCompactStaysUnlessRested`). With no such provider it stays as asked, with a log line; a switch from a model nobody else serves still needs the compaction model set) and `privacy` (`maskRouteFor`). A subagent's move says its own (`Route.Subagent`), and a group or `Resolve` names no move. The Routing page tags such a row Title or Stand-in (`movedTag`, `movedWhy` in the routing plugin's client.js), in the list, the replay and the tray panel, and says why in the row's title and once in the story; a kind's tag wins, and its story still says the move, but for Desktop's connection check (`connection_check`), whose own story says where it went (`movedSays`). Neo on Discord read Desktop's title on `chatflowsai/claude-opus-5-5` (the only Claude-looking id Desktop is shown, so its own pick) served on the chat's `agentrouter/gpt-6.1-sol` as the model swapped unasked (`TestClaudeDesktopMoveSaysWhy`, `routing-moved-why.test.cjs`). Codex backend rewrites done before `serve` (`codexFollowTo`, `codexMaskRoute`) show the moved model as asked and have no `Moved`.
    - A Chat or Responses client's effort spelled `off` (`reasoning_effort`, or `reasoning.effort`, any case) is read at the top of `serve` as magpie's own off level, `none` (`offAsNone`, plugins#334), and a model asked `<model>:off` as `<model>:none` (`askedAt`): every check and route below reads `none`, a model with an off level is sent its own spelling of it, and one without goes at its least level as `none` asked does (`fitEffort`). `off` itself is never sent on. `saysOff` looks for it without parsing the body, which only a body naming it pays for.
    - A level a vendor names in words of its own (`catalog.EffortAliases`: Trae's `light` and `extra_high`, which Our Free Model's plugin lists) is the level it is (`EffortLevel`): `effortOf` reads it as `low` or `xhigh`, and `NearestEffort` places a model's own words by it, so `low` asked of a model listing `light` is sent as `light`, and its `light` as it is (nianshou5 on Discord; `TestNearestEffortTakesVendorWords`, `TestPluginThinkingOff`). dsh and Pi offer such a model's levels as theirs, sent in its words (`modelEffort` in [`agents.go`](../../internal/agent/agents.go); `TestDshOffersTraeNamedLevels`).
@@ -632,7 +806,7 @@ rule. This changes the trace, not the candidates' routing order.
 - Claude Code's advisor (`/advisor`, `--advisor`) is Anthropic's server tool `advisor_20260301`, its `model` named as Claude Code names its own: on magpie, by magpie's id (the tier an alias like `opus` is on), which no vendor knows, so the request was turned away whole (JackChou on Discord). Relayed on Messages (`passthrough`), the advisor's model goes as the upstream's own name for it when it is the same provider's Claude model, or a Claude id naming no provider (`advisorTools` in [`advisor.go`](../../internal/gateway/advisor.go)). The model Claude Code names is first taken to the id magpie serves, as a request's own model is (`advisorID`): a dotted Claude id is given to Claude Code with dashes, and the advisor came back so, so `relay/claude-fable-5-2` on a provider listing `claude-fable-5.2` went upstream as `claude-fable-5-2`, a name the relay doesn't know (Refeccd on Discord); one it can't run there (another provider's, a group, not Claude's) is run by magpie when magpie serves it (below) and otherwise left out, as is every advisor when the request's own model isn't a Claude model (a vendor's Messages API knows no such tool), and the turn is answered without one. A translation drops it with every other server tool. Claude Code (2.1.300) also puts the advisor in the conversation: a `{role: "system"}` message whose text ends in its instructions ("# Advisor Tool … call advisor BEFORE substantive work") and a `tool_addition` naming it. Where the advisor is left out, that `tool_addition` goes too (and a message it leaves empty), and the instructions become Claude Code's own "The advisor tool is no longer available; disregard the earlier advisor instructions." (`withoutAdvisor` on Messages, `advisorGoneIn` in `parseAnthropic` for a translation): left there, the model called `advisor()` as one of the agent's tools and Claude Code answered "No such tool available: advisor" (JackChou on Discord). The Claude subscription's bridge runs it as magpie does on a translation (below, and [claude-subscription-bridge.md](claude-subscription-bridge.md)). `TestAdvisorModelAsTheUpstreamNamesIt`, `TestAdvisorLeftOutOnTranslation`.
 - magpie runs Claude Code's advisor itself where the upstream can't and the advisor's model is one magpie serves (`provider.Resolve` takes it; `advisedHere` in [`advisor_serve.go`](../../internal/gateway/advisor_serve.go), Awad_Yoo on X). Claude Code sends the advisor for any model only with `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL` set (2.1.316), which the Claude Code advisor field writes (agent-wiring.md). Such a request is translated, a relay on Messages too (`ownAPI`): the server tool becomes `Request.Advisor`, and the model is offered a function tool `advisor` with no parameters (`advisorToolDef`, a neutral description naming neither magpie nor a vendor), Claude Code's instructions and `tool_addition` kept as written. A call of it is answered inside the reply's rounds, beside web search's (`searchRounds`, `adviceRound`): the advisor model is asked through the gateway (`advise`, User-Agent `magpie-advisor/1`, the executor's system prompt and conversation, what the model said before the call, its tools offered with `tool_choice` none, no reasoning, and a short ask appended to the last user message, `adviceFor`; Claude Code's advisor instructions are cut from its system prompt and messages, `advisorCut`, since with them, or `advisorGone` in their place, the advisor answered as the executor that it had no advisor, #6804), and the reply goes on with the advice as the call's result. Claude Code is told as Anthropic's server tells it: a `server_tool_use` (`srvtoolu_…`, empty input) and an `advisor_tool_result` with `{type: advisor_result, text}`, or `{type: advisor_tool_result_error, error_code}` (`unavailable`, `too_many_requests`, `overloaded`, `prompt_too_long`, `execution_time_exceeded`, or `max_uses_exceeded` past three calls a reply). A failed ask is in app.log with what the gateway knows (`adviseLog`, #7354: the advisor's model, how long the ask took, the upstream's status and message or the step that failed, and the error_code the client is told), beside the failed call's own line (`failedCallLine`) for one that failed with a status; an answered call whose reply held no advice, run and billed, is logged the same way, with how it ended (its `stop_reason`, its output tokens against the 4096 it is asked for, `adviceMaxTokens`, and its blocks' kinds, which tell a reply cut short while it thought from one that said nothing), so a turn's `unavailable` has a cause to be told from a timeout, a broken reply and a refusal. Claude Code echoes both blocks in the next turn's assistant message; `readAdvised` reads them back as the model's call and its result, splitting the message around them (`adviceApart`). Not handled: a round that calls the advisor beside an agent tool keeps the agent's tool call only, as with web search. `TestAdvisorServedForAVendorModel`, `TestAdvisorHistoryGoesBackAsACall`, `TestAdvisorFailureIsAnErrorCode`, `TestAdvisorFailureIsLogged`, `TestAdvisedHere`.
 - An advisor Anthropic's server runs (the request relayed on Messages, `advisorTools` above) bills apart from the request's model: the reply's top-level `usage` is the executor's alone, and each call is an `advisor_message` entry of `usage.iterations`, with its `model` and token counts, billed at the advisor model's rates and in no top-level total (Anthropic's advisor tool page, "Usage and billing"). The ledger had the executor's row only, so an Opus advisor beside a Sonnet executor was in no row (#6977, Refeccd on Discord). `aUsage.Iterations` is read (whole, and from a stream's `message_delta`, whose list holds every call so far and replaces the one before: `Usage.advised`), and each advisor call is a usage row of its own (`advisorRows` in [`advisor_usage.go`](../../internal/gateway/advisor_usage.go), written by `appendAdvised` beside every row of a try that reached a provider, and on the native route): under the advisor's model by magpie's id (`advisorKeyModel` of the request's advisor tool, `advisedAs` in `passthrough`; else the vendor's name), its `Served` the vendor's, `Kind` `advisor` (`usage.KindAdvisor`, named Advisor on Usage's Requests and filters), the request's route, agent, account and session, status 200, no timing. It counts as a request of its own, as an advisor call magpie runs itself does (below). The executor's row is as the reply said; nothing is taken from it. Routing prices the calls too, before the request's own usage (`advisorRouteUsage`), so the prompt is still read from the last. Not captured from a real reply: the fixture is Anthropic's documented example word for word. `TestAdvisorIterationsRead`, `TestAdvisorCallHasItsOwnRow`.
-- Kiro is told where to cache the prompt (plugins#110: a Kiro subscription read 0 from its cache). Its API takes Bedrock's `cachePoint: {"type":"default"}` on a `userInputMessage`, an `assistantResponseMessage` or as a tool entry. The built-in (`buildKiro` in [`kiro.go`](../../internal/gateway/kiro.go)) marks the first message when there is a system prompt, which it folds into that message, and the current message, as `buildAnthropic` marks Anthropic's. A moved Kiro's plugin (opencode-kiro-auth 0.1.10, the mover's `min`) turns each `cache_control` in the Anthropic body it is handed into one, at most 4, the last kept.
+- Kiro is told where to cache the prompt (plugins#110: a Kiro subscription read 0 from its cache). Its API takes Bedrock's `cachePoint: {"type":"default"}` on a `userInputMessage`, an `assistantResponseMessage` or as a tool entry. Kiro's retired built-in no longer serves requests; see [Provider and plugin ownership](provider-plugins.md). Its `opencode-kiro-auth` plugin turns each `cache_control` in the Anthropic body it is handed into one, at most 4, the last kept.
 - The cache marks `buildAnthropic` adds for a Responses client (Codex) to a Claude model last an hour (`addedMark`, `Request.hourMarks`; 7eleven on Discord): Codex's turns are often more than five minutes apart, and Codex's own vendor keeps a thread cached an hour (`chatGPTCold`). A 1h write costs 2x the input price where Anthropic's default 5m costs 1.25x and a read 0.1x or less, so one turn read after a 5 to 60 minute pause, which a 5m mark would have written again, pays for the dearer writes of dozens of turns in quick succession. Every mark it adds has the same ttl, since Anthropic refuses a 1h mark after a 5m one. The client's `prompt_cache_retention: "in_memory"` keeps them at 5m. A Chat client's marks, a model that isn't Claude's, and marks a client placed itself (an Anthropic client's, relayed as sent) are unchanged. An upstream that answers 400 naming `cache_control` and `ttl` (a relay that knows no ttl) is asked again at 5m and remembered in `unfit` (`hourMarksRefused`) until magpie restarts. A Claude subscription is served by Claude Code, which asks 1h unless the user picked 5m or the client's own marks name 5m (a mark with no ttl is a 5m pick only from Claude Code; [Claude subscription bridge](claude-subscription-bridge.md), #8260). `TestResponsesToClaudeMarksLastAnHour`, `TestHourMarksRefused`.
 - A model that refuses a conversation ending with the assistant's message (`refusesPrefill`: OpenCode Go's Claude models over Messages, "This model does not support assistant message prefill"; Volcengine's Agent Plan, "…for a model that does not support prefill"; Gemini's, "Requests ending with a model turn are not supported") is marked for that provider, model and API (`prefillRefused`, #1447); the provider's other models keep their prefill ([`prefill.go`](../../internal/gateway/prefill.go)). A Chat or Responses client's conversation ending with the assistant's message, which those APIs read as a turn already said (`Request.LastIsTurn`), is asked again with a user turn after it (`continueText`), translated (`forwardTranslated`) or relayed (`passthrough`, `userLastBody`), and so from then on. An Anthropic client's prefill is its own ask and gets the refusal as sent. magpie's own continuation of a cut reply (`continuation.go`) isn't asked of that model again; the try the model refused ends the reply with what cut it, not with the refusal. A request magpie builds in Gemini's own shape (`buildCodeAssistSent`: Vertex AI, Gemini CLI's and Antigravity's Code Assist, Factory) never ends with the model's turn, which all of them turn away: a user turn goes after it, `continueText`, or `compactLastText` when an agent is compacting with its ask in the system prompt (`modelLastAsk`), as one goes before a history that opens with the model's. Nor does it send a user turn that mixes a tool's `functionResponse` with text, which Vertex AI answers with the same "ending with a model turn" (#1533: Codex's compaction prompt after a tool's output): what the user said goes in a user turn of its own after the tools' responses (`hasResponse`), except for a Claude model on Antigravity, whose tool_result turn holds both.
 - A tool's `strict` that an upstream turns away (`toolStrictRefusal` in [`strict_refused.go`](../../internal/gateway/strict_refused.go): "Unsupported Chat Completions API field: tools[0].function.strict", OpenAI-style unknown_parameter, "Extra inputs are not permitted" and pydantic's extra_forbidden on it) is asked once more without it, in Chat's `tools[].function` and Responses' `tools[]` alike, and marked for that provider and API (`toolStrictRefused`): its next requests go without it at once. OpenCode 2 sends `"strict": false` on every tool through `@ai-sdk/openai-compatible`, and a custom provider that refused it ended the session (#1980). An upstream that hasn't refused it still gets it, as the ChatGPT backend needs it (#383). `TestToolStrictLeftOutWhereRefused` (real OpenCode 2.0.25 requests), `TestToolStrictRefusalWordings`.

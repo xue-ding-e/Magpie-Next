@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,12 +22,15 @@ import (
 // signatures go: the first turn answers with a call it signed, in
 // extra_content, and a request that sends a call back checks the first
 // call of each assistant turn has a signature, as Google does (#687).
-func geminiSigUpstream(t *testing.T, sig string, stream bool) (*httptest.Server, *[]map[string]any) {
+func geminiSigUpstream(t *testing.T, sig string, stream bool) (*httptest.Server, func() []map[string]any) {
+	var mu sync.Mutex
 	var bodies []map[string]any
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
 		json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
 		bodies = append(bodies, b)
+		mu.Unlock()
 		msgs, _ := b["messages"].([]any)
 		answered := false
 		for _, m := range msgs {
@@ -58,7 +63,14 @@ func geminiSigUpstream(t *testing.T, sig string, stream bool) (*httptest.Server,
 		sigReply(w, stream, map[string]any{"role": "assistant", "tool_calls": []any{call}}, "tool_calls")
 	}))
 	t.Cleanup(up.Close)
-	return up, &bodies
+	return up, func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(bodies) == 0 {
+			t.Fatal("the upstream did not receive a request")
+		}
+		return slices.Clone(bodies)
+	}
 }
 
 func sigReply(w http.ResponseWriter, stream bool, msg map[string]any, finish string) {
@@ -141,7 +153,8 @@ func TestGeminiThoughtSignatureThroughPi(t *testing.T) {
 			if !strings.Contains(out, "done") {
 				t.Fatalf("the second turn: %s", out)
 			}
-			sent := (*bodies)[len(*bodies)-1]
+			captures := bodies()
+			sent := captures[len(captures)-1]
 			msgs := sent["messages"].([]any)
 			call := msgs[1].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
 			got := call["extra_content"].(map[string]any)["google"].(map[string]any)["thought_signature"]
@@ -247,10 +260,11 @@ func TestGeminiTextSignatureThroughPi(t *testing.T) {
 	if code, out := postAs(t, s, "", next); code != http.StatusOK {
 		t.Fatalf("turn 3: %d %s", code, out)
 	}
-	if len(*bodies) != 1 {
-		t.Fatalf("turn 3: AI Studio was asked %d times", len(*bodies))
+	captures := bodies()
+	if len(captures) != 1 {
+		t.Fatalf("turn 3: AI Studio was asked %d times", len(captures))
 	}
-	sent, _ := json.Marshal((*bodies)[0])
+	sent, _ := json.Marshal(captures[0])
 	if strings.Contains(string(sent), sigMark) || strings.Contains(string(sent), "reasoning_details") || strings.Contains(string(sent), vertexThoughtSig) ||
 		!strings.Contains(string(sent), "391 is not prime") {
 		t.Fatalf("turn 3: AI Studio was sent %s", sent)
@@ -286,7 +300,8 @@ func TestGeminiThoughtSignatureThroughAnthropic(t *testing.T) {
 		{"role":"assistant","content":[{"type":"tool_use","id":"`+id+`","name":"bash","input":{"command":"ls"}}]},
 		{"role":"user","content":[{"type":"tool_result","tool_use_id":"`+id+`","content":"a.txt"}]}],
 		"tools":[{"name":"bash","input_schema":{"type":"object"}}]}`)
-	sent := (*bodies)[len(*bodies)-1]
+	captures := bodies()
+	sent := captures[len(captures)-1]
 	msgs := sent["messages"].([]any)
 	var call, result map[string]any
 	for _, m := range msgs {
@@ -526,7 +541,8 @@ func TestFortyCharacterIDThroughGateway(t *testing.T) {
 		if !strings.Contains(out, "done") {
 			t.Fatalf("kept %d, the second turn: %s", c.keep, out)
 		}
-		msgs := (*bodies)[len(*bodies)-1]["messages"].([]any)
+		captures := bodies()
+		msgs := captures[len(captures)-1]["messages"].([]any)
 		call := msgs[1].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
 		if got := call["extra_content"].(map[string]any)["google"].(map[string]any)["thought_signature"]; got != c.want {
 			t.Fatalf("kept %d: Gemini was sent the call %v", c.keep, call)

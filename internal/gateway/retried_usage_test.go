@@ -48,10 +48,19 @@ func TestRetriedRequestCountsOnce(t *testing.T) {
 	if sum.Calls != 1 || sum.Errors != 0 || sum.Retried != 1 {
 		t.Fatalf("ledger counts %d calls, %d failed, %d retried", sum.Calls, sum.Errors, sum.Retried)
 	}
-	// Failed lists every request a try failed on, the ones a later try
-	// answered too (d370bef98): every row of this one, as Routing shows.
-	if rows, _, _ := usage.Ledger(usage.All, usage.Filter{Failed: true}); len(rows) != 2+b.n {
-		t.Fatalf("failed filter leaves out the tries a fallback answered: %+v", rows)
+	// Failed shows the refused try and its fallback answer. Totals still
+	// count the request once, by how it ended.
+	rows, filtered, _ := usage.Ledger(usage.All, usage.Filter{Failed: true})
+	tries := map[string]int{}
+	for _, row := range rows {
+		tries[row.Provider]++
+		if row.Provider == "c" && !row.RetriedRequest() || row.Provider != "c" && !row.HandedOn {
+			t.Fatalf("incorrect retry state for %s", row.Provider)
+		}
+	}
+	if len(rows) != 2+b.n || tries["a"] != 1 || tries["b"] != b.n || tries["c"] != 1 ||
+		filtered.Calls != 1 || filtered.Errors != 0 || filtered.Retried != 1 {
+		t.Fatalf("failed filter: tries %+v, totals %+v", tries, filtered)
 	}
 	if rows, _, _ := usage.Ledger(usage.All, usage.Filter{Retried: true}); len(rows) != 1 || rows[0].Provider != "c" {
 		t.Fatalf("retried filter: %+v", rows)

@@ -476,6 +476,8 @@ The GUI's plugin integration includes `subOf`, `pluginSubs`, and `startPluginSig
 
 A plugin provider's editor names its credential field Keys, with an Add another key row, only when the plugin has at least one saved account and every one has type `api` (`pluginSubJSON.Keys`, #7819, zwenooo). OAuth, mixed, untyped and empty account lists keep Accounts. The plugin's routing note says the gateway tries the ticked accounts that list the model first, in order, and moves on to the next when one is out of quota or fails, as `provider.AccountsFor` orders them. Switch-only, single-account and Routing notes keep their own words. `TestPluginSubscriptionsNameOnlyActualKeys` and `tests/plugin-account-words.test.cjs` cover the field and the note.
 
+OAuth callbacks in [`host.js`](../../internal/plugin/host.js) normalize a successful access-only result with an empty refresh field before saving it. A success with neither an access token nor an existing refresh/key result is rejected instead of reporting an unsaved account as signed in. Provider redirection and one-shot callback sessions are unchanged. `TestHostOAuthCallbackKeepsAccessOnly` covers this boundary with synthetic storage and no vendor requests.
+
 ## Verification
 
 Plugins may also declare a provider-independent `magpie.hooks` entry, including pure gateway packages and mixed provider/Pi packages. Its asynchronous request contract and verification are documented in [Gateway request hooks](gateway-request-hooks.md). Existing provider hooks still use their normal entry path.

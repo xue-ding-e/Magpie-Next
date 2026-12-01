@@ -143,6 +143,13 @@ func Isolate() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Some agents use the same XDG roots as magpie. Clear their inherited
+	// values first, then install every shared sandbox folder below.
+	for _, k := range append(slices.Clone(agentenv.Vars), agentenv.ClaudeProviders...) {
+		if err := os.Unsetenv(k); err != nil {
+			return "", err
+		}
+	}
 	for k, v := range map[string]string{
 		"HOME": home, "USERPROFILE": home,
 		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
@@ -155,11 +162,6 @@ func Isolate() (string, error) {
 		Marker:            home,
 	} {
 		if err := os.Setenv(k, v); err != nil {
-			return "", err
-		}
-	}
-	for _, k := range append(slices.Clone(agentenv.Vars), agentenv.ClaudeProviders...) {
-		if err := os.Unsetenv(k); err != nil {
 			return "", err
 		}
 	}

@@ -552,6 +552,8 @@ type Call struct {
 	// when it was on (archive.go); wire what it keeps besides
 	Archive string `json:"archive,omitempty"`
 	wire    *wire
+	// A local refusal never puts an otherwise healthy account to rest.
+	policyDenied bool
 	// headers: its headers both ways, as they went (wire_headers.go),
 	// read masked by Headers
 	headers *headerLog
@@ -965,7 +967,11 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	// what it starts beside the server ends before it returns (loops.go)
 	var bg loops
 	freshCtx, stopFresh := context.WithCancel(ctx)
-	defer stopFresh()
+	hubPruned := make(chan struct{})
+	defer func() {
+		stopFresh()
+		<-hubPruned
+	}()
 	// what another process writes to them is seen at once, not on the
 	// loops' next look (#3185)
 	rt, watched := pluginrt.Path(), []string{settings.Path(), provider.Path(), plugin.ListPath(), plugin.ToolsPath(), access.Path()}
@@ -982,11 +988,10 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	// model lists, as a save in the window does (sarosaka1023 on X)
 	bg.Go("provider.FollowEdits", provider.FollowEdits(freshCtx, filememo.OthersEvery))
 	// and the MCP hub's servers that the Library no longer gives are ended
-	// It reads MCPHub, which a test swaps, so the gateway's end waits for
-	// it: once ListenAndServe has returned, nothing it started still looks.
-	pruned := make(chan struct{})
-	go func() { defer close(pruned); keepHubPruned(freshCtx) }()
-	defer func() { stopFresh(); <-pruned }()
+	go func() {
+		defer close(hubPruned)
+		keepHubPruned(freshCtx)
+	}()
 	srv := &http.Server{Handler: s.closesWhenHandedOff(s.Front()), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 5 * time.Minute, ConnState: s.unread.note}
 	// what the magpie serving the gateway does, and only it: at once, or
 	// once another magpie on this config folder lets go of it (serving.go:
@@ -5343,6 +5348,21 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			i--
 			continue
 		}
+		if call.policyDenied {
+			call.To, call.Status = "", http.StatusForbidden
+			try.Status, try.Fail = call.Status, failOther
+			watched.attempt(call, try, c.p.ID, sent, hw, capture)
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			if !last {
+				if other == nil {
+					other = &Try{Status: call.Status, Error: call.Error}
+				}
+				skipped = append(skipped, c.label()+": "+call.Error)
+				continue
+			}
+			failTo(w, kept, from, call.Status, call.Error)
+			break
+		}
 		watched.attempt(call, try, c.p.ID, sent, hw, capture)
 		if hw.stream && hw.failure != 0 && !hw.passing && !hw.refused && !c.p.PassesErrors() &&
 			streamEffortRefused(hw.failure, hw.errBody(), wentAt) && !s.turnedAway(c.p, c.model, wentAt, call.To) {
@@ -5412,7 +5432,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				continue
 			}
 		}
-		if resealed == 0 && from == provider.Responses && !hw.passing && hw.code() >= 400 && foreignReasoning.Match(hw.errBody()) {
+		if resealed == 0 && from == provider.Responses && !hw.passing && hw.code() >= 400 && foreignReasoning.Match(hw.errBody()) && !unreadableItem.Match(hw.errBody()) {
 			// a conversation back on an account it was on before carries
 			// what that one sealed itself beside another's: asked again
 			// first with only the other's left out (sealedWho), for its
@@ -5445,21 +5465,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// sealed that goes (waroy: Codex compacted on GPT, then
 			// switched to Grok)
 			b, ok := []byte(nil), false
-			if resealed == 1 {
+			// A refusal naming an item says nothing about the other seals.
+			// Preserve them, including the current account's own reasoning.
+			named := unreadableItem.FindSubmatch(hw.errBody())
+			if named != nil {
+				resealed++
+				b, ok = withoutNamedSeal(attemptBody, string(named[1]), checkpoint != nil || s.compactsNatively(c.p, c.model))
+			} else if resealed <= 1 {
 				resealed = 2
-				if b, ok = withoutSeals(body); ok {
-					refused(stuck, c.vendor(), attemptBody, b)
-				}
+				b, ok = withoutSeals(attemptBody)
 			}
 			// a compaction sealed where native compaction is on is never
 			// left out: its writer's refusal goes back as it came (#1099)
-			if !ok && checkpoint == nil && !s.compactsNatively(c.p, c.model) {
+			if !ok && named == nil && checkpoint == nil && !s.compactsNatively(c.p, c.model) {
 				resealed = 3
-				if b, ok = withoutCompaction(body); ok {
-					refused(stuck, c.vendor(), attemptBody, b)
-				}
+				b, ok = withoutCompaction(attemptBody)
 			}
 			if ok {
+				refused(stuck, c.vendor(), attemptBody, b)
 				body = b
 				try.Fail = failForeign
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
@@ -6652,6 +6675,18 @@ func sinceStart(before, d time.Duration) int64 {
 // attempt sends a request to one provider. call.To stays empty when the
 // provider has no endpoint to send it to.
 func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.Protocol, p provider.Provider, model string, body []byte, call *Call) (int, string) {
+	var denied atomic.Bool
+	r = r.WithContext(context.WithValue(r.Context(), modelPolicyKey{}, &denied))
+	defer func() { call.policyDenied = denied.Load() }()
+	// Every candidate, including one added during fallback, is checked
+	// before its plugin, subscription or vendor is asked.
+	policy := checkModelPolicy
+	if p.Account != nil && p.Account.Agent == "claude" {
+		policy = checkClaudeModelPolicy
+	}
+	if err := policy(r.Context(), model); err != nil {
+		return writeError(w, from, http.StatusForbidden, err.Error()), err.Error()
+	}
 	// the try that answers is the one whose rate estimates the reply's
 	// tokens (live.go), after a fallback another than the first
 	liveOfInflight(inflightOf(r.Context())).routed(p.ID, unprefixed(model))
@@ -6723,6 +6758,9 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	} else if m != model {
 		r, model = r.WithContext(ctx), m
 		noteMember(w, r, p, model)
+	}
+	if err := checkModelPolicy(r.Context(), model); err != nil {
+		return writeError(w, from, http.StatusForbidden, err.Error()), err.Error()
 	}
 	// a backend that only streams gets a non-streaming request translated
 	// (the provider is always streamed on that path) rather than relayed,
@@ -7226,6 +7264,15 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		}
 		body = extra
 	}
+	// Keep OpenCode's current client shape; only this model's missing
+	// Chat defaults come from its earlier native request profile.
+	body = p.OpenCodeDeepSeekBody(to, body)
+	if to == provider.Chat && p.OpenCodeDeepSeek(modelOf(body)) {
+		// Extra fields and profile defaults can change the actual effort
+		// after translation. The try and usage name what goes on the wire.
+		var sent = Request{Effort: bodyEffort(to, body)}
+		noteWireEffort(ctx, to, &sent, modelOf(body))
+	}
 	if !countsTokens(path) {
 		// the tier it goes at, the user's own fields in it (#1784), and a
 		// Gemini's thinking level as it goes (#7400)
@@ -7249,6 +7296,11 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		}
 		path, body = at, b
 	}
+	codexResponses := p.Account != nil && p.Account.Agent == "codex" && to == provider.Responses &&
+		(path == "/responses" || path == "/responses/compact")
+	if codexResponses {
+		body = responsesWireBody(body)
+	}
 	base := p.Base(to)
 	zenFree := p.IsOpenCode() && p.OpenCodeFree(topGet(body, "model").String())
 	if zenFree {
@@ -7267,6 +7319,11 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	body = p.VibeAttributed(ctx, base+path, body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, nil)
 	if err != nil {
+		return nil, err
+	}
+	// The wire name may differ from the selected catalog id. Gemini and
+	// Vertex name it in the URL, with no model left in the outgoing body.
+	if err := checkModelPolicy(ctx, provider.OutboundModel(to, req.URL, body)); err != nil {
 		return nil, err
 	}
 	// the body goes once it is answered, not when a stream ends (#3383)
@@ -7425,6 +7482,10 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	if err := p.Sign(ctx, req, to, body); err != nil {
 		return nil, err
 	}
+	// A sign-in can wait while the policy changes, or rewrite the URL.
+	if err := checkModelPolicy(ctx, provider.OutboundModel(to, req.URL, body)); err != nil {
+		return nil, err
+	}
 	// the turn's routing goes on to the account that was given it, as
 	// Codex's own client sends it (codex_turnstate.go)
 	turnAcct, turnOf := codexTurnAccount(p, req.Header), ""
@@ -7474,6 +7535,20 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		// a body the other magpie couldn't decode goes again whole
 		res, err = dict.after(req, res, err, again)
 	}
+	historyBytes := 0
+	if err == nil && codexResponses && !p.PassesErrors() {
+		if smaller, ok := codexHistoryRetry(res, body); ok {
+			res.Body.Close()
+			historyBytes = len(body)
+			body = smaller
+			req = req.Clone(ctx)
+			defer provider.LetGo(req)
+			req.Header.Del("Content-Encoding")
+			provider.SetBody(req, body)
+			sent = provider.CodexCompressed(req, body)
+			res, err = again(req)
+		}
+	}
 	if err == nil && res.StatusCode >= 400 && provider.OpenCodeURL(req.URL.String()) {
 		logOpenCodeRefusal(p, req, res.StatusCode)
 	}
@@ -7517,9 +7592,16 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		}
 	}
 	if p.Account != nil && p.Account.Agent == "codex" {
+		diagRoutedCodex(res, body)
 		// a large request ChatGPT closed the connection on: asked again,
 		// nobody resting for it, and said what may help (#1628)
 		res = codexDropped(res, sent)
+		size := max(len(body), historyBytes)
+		if codexResponses && !p.PassesErrors() && res.StatusCode == http.StatusBadRequest && size >= codexBareCapLeast {
+			if codexByteCapRefused(res.StatusCode, peekError(res), size) {
+				res = codexByteCapReply(res, size)
+			}
+		}
 	}
 	// what a Codex account's reply says it has used, for its cap (#1295)
 	heardCodexLimits(p, res)
@@ -10754,6 +10836,11 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	var zen *zenReply
 	if p.OpenCodeFree(model) {
 		zen = &zenReply{z: zenFreeTools(request)}
+		if p.OpenCodeDeepSeek(model) && request.MaxTokens <= 0 {
+			// Set the profile's budget before fitting the context. The
+			// caller's explicit budget keeps its existing meaning.
+			request.MaxTokens = 32000
+		}
 	}
 	search := request.WebSearch && !searching(r.Context()) && canSearchFor(p) && (!searchesFor(p, to, model, request) || magpieSearches(r.Context(), p))
 	if search || request.Advisor != "" {

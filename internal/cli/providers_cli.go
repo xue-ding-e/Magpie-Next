@@ -55,6 +55,8 @@ const providerUsage = `usage:
                                           first; drain: one until it is used up, then the next, never back to an earlier
                                           one; pace-drain: the one with the most left per hour until it renews, kept
                                           until it is used up, then picked again);
+                                          reset-priority=24h[,week|month|day|short|any[,routing|soonest]] prefers
+                                          quota resetting within that time (default: week, current routing); off clears it;
                                           prompt=as-written sends Antigravity the system prompt exactly as written;
                                           prompt=default, the default, rewords the lines Google answers with a
                                           false 429 (Codex's, Claude Code's, Hermes' old persona, oh-my-pi's)
@@ -1647,6 +1649,12 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 				return fmt.Errorf("routing=%s is a group's: a provider's keys or accounts are routed smart, order, rotate, usage, pace, weight, free, fast, drain or pace-drain", r)
 			}
 			p.Routing = r
+		case "reset-priority":
+			r, err := provider.ParseResetPriority(v)
+			if err != nil {
+				return err
+			}
+			p.ResetPriority = r
 		case "icon":
 			// a picture on disk is kept by magpie; anything else is one of
 			// the built-in icons' names

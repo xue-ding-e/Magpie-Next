@@ -2859,6 +2859,7 @@ type left struct {
 	fullest time.Time
 	// fullestName: that window's name, when more than one counts the model
 	fullestName string
+	reset       time.Time   // the selected quota window resets inside ResetPriority
 	soon        []time.Time // renews as Smart ranks them (Allowance.Renewal)
 	// unreached: how many of soon's windows Smart passes over, as they
 	// can't be used up before they renew any more (Allowance.Unreached)
@@ -2924,6 +2925,7 @@ func weigh(p provider.Provider, cs []candidate, model string, from provider.Prot
 	}
 	if sinks(p.Sink, p.Routing) {
 		cs = sinkLast(cs)
+		cs = resetFirst(p, cs, wg)
 	}
 	return cs, wg
 }
@@ -2968,6 +2970,7 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 	// told: the Routing page shows it (#1016)
 	known := map[string]map[string]provider.Allowance{}
 	now := time.Now()
+	group := strings.HasPrefix(p.ID, provider.GroupPrefix)
 	wg.lefts = map[allowanceKey]left{}
 	for _, c := range cs {
 		var a provider.Allowance
@@ -3001,6 +3004,13 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 				restarts: rs, dueRestart: !rs.IsZero() && due.Equal(rs), credits: spendsCredits(c.p, a)} // one not known counts as unused
 			l.dueExpiry = !l.dueRestart && !l.lapse.IsZero() && due.Equal(l.lapse)
 			l.weekLow = u >= lowShare && u < usedShare && a.CapUsed(m, now) < lowShare
+			// A group first weighs its pooled members as usual. Keep
+			// each provider's reset window for the subsequent promotion
+			// of its eligible accounts, using the same quota reading.
+			l.reset = resetDue(p, a, m, now, u)
+			if group {
+				l.reset = resetDue(c.p, a, m, now, u)
+			}
 			l.first = l.credits && c.p.Account.UsageAgent() == "codex" && provider.CodexCreditsFirst(c.p.Account.User)
 			if b, bu, has := a.Left(m); has {
 				// a wallet's figure is weighed only against the same
@@ -3011,6 +3021,11 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 			wg.lefts[c.allowanceKey()] = l
 		}
 	}
+	return weighSeats(p, cs, wg, now, from)
+}
+
+// weighSeats sorts candidates using quota readings already gathered for them.
+func weighSeats(p provider.Provider, cs []candidate, wg weighing, now time.Time, from provider.Protocol) ([]candidate, weighing) {
 	if len(cs) < 2 {
 		return cs, wg
 	}
@@ -3018,7 +3033,10 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 	// a plugin registered; one not registered leaves them in their order
 	st, ok := routes.Find(p.Routing)
 	if !ok {
-		return cs, wg
+		if p.ResetPriority == nil || p.ResetPriority.Hours <= 0 {
+			return cs, wg
+		}
+		st = routes.Ordered
 	}
 	seats := make([]routes.Seat, len(cs))
 	routed.Lock()
@@ -3107,7 +3125,7 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 			wg.window[c.restID()] = seats[i].Window
 		}
 	}
-	order := routes.Apply(st, p.ID, seats)
+	order := resetPriorityOrder(p, st, cs, seats, wg)
 	out := make([]candidate, 0, len(cs))
 	for _, i := range order {
 		out = append(out, cs[i])
@@ -3118,6 +3136,7 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 	}
 	if p.Account == nil {
 		sort.SliceStable(cs, func(i, j int) bool { return keyFit(cs[i].p, cs[i].model, from) < keyFit(cs[j].p, cs[j].model, from) })
+		cs = resetFirst(p, cs, wg)
 	}
 	return cs, wg
 }

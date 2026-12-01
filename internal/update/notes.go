@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -27,23 +26,15 @@ type Note struct {
 	Pending bool `json:"pending,omitempty"`
 }
 
-// NotesFeed is where the notes of past releases are listed: beside the
-// update feed, on magpie's site. MAGPIE_NOTES_FEED points it elsewhere.
-func NotesFeed() string {
-	if f := os.Getenv("MAGPIE_NOTES_FEED"); f != "" {
-		return f
-	}
-	return notesFeed
-}
+// NotesFeed is the fixed own-repository notes source in every build.
+func NotesFeed() string { return nextFeed }
 
-// notesFeed is the site's notes; a var for tests.
-var notesFeed = Site + "/api/notes"
+// notesFeed is set only by legacy transport tests.
+var notesFeed string
 
-// ReleasePage is version's page on GitHub, where its notes are when the
-// site can't give them (#661).
-func ReleasePage(version string) string {
-	return "https://github.com/yetone/magpie-releases/releases/tag/v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
-}
+// ReleasePage opens the own repository. Its source-bound manifest resolves
+// individual release tags during update checks.
+func ReleasePage(version string) string { return Site }
 
 // NotesBetween asks the site for the notes of every release after after
 // (none when "") up to and including upto, newest first, in lang (see
@@ -57,6 +48,13 @@ func NotesBetween(ctx context.Context, after, upto, lang string) ([]Note, error)
 // all before MostNotes keeps the newest, so a list cut short can say so
 // (sujingshen on X: 156 releases behind read "40 releases").
 func NotesBetweenTotal(ctx context.Context, after, upto, lang string) ([]Note, int, error) {
+	if legacyFixture("MAGPIE_NOTES_FEED", notesFeed) == "" {
+		notes, err := nextNotes(ctx, after, upto, lang)
+		if err != nil {
+			return nil, 0, err
+		}
+		return capNotes(notes), len(notes), nil
+	}
 	q := url.Values{"upto": {upto}}
 	if after != "" {
 		q.Set("after", after)
@@ -78,6 +76,13 @@ var BackCounts = []int{10, 20, 50, 100}
 // it, newest first, in lang. The site is asked for those alone (limit); one
 // from before it took a limit sends them all, and Back keeps n+1.
 func NotesBack(ctx context.Context, upto string, n int, lang string) ([]Note, error) {
+	if legacyFixture("MAGPIE_NOTES_FEED", notesFeed) == "" {
+		notes, err := nextNotes(ctx, "", upto, lang)
+		if err != nil {
+			return nil, err
+		}
+		return Back(notes, upto, n), nil
+	}
 	notes, err := askNotes(ctx, url.Values{"upto": {upto}, "limit": {strconv.Itoa(n + 1)}}, lang)
 	if err != nil {
 		return nil, err
@@ -89,13 +94,18 @@ func NotesBack(ctx context.Context, upto string, n int, lang string) ([]Note, er
 // GitHub's (githubNotes) when the site's fails on Automatic; on Settings'
 // GitHub only, GitHub's, and the site isn't asked.
 func askNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
-	if os.Getenv("MAGPIE_NOTES_FEED") == "" && Source() == settings.UpdateSourceGitHub {
+	feed := legacyFixture("MAGPIE_NOTES_FEED", notesFeed)
+	if feed == "" {
+		return nil, fmt.Errorf("release notes: no isolated fixture")
+	}
+	defaultSource := feed == notesFeed && fixtureEndpoint(githubAPI)
+	if defaultSource && Source() == settings.UpdateSourceGitHub {
 		return githubNotes(ctx, q, lang)
 	}
-	notes, err := siteNotes(ctx, q, lang)
+	notes, err := siteNotes(ctx, feed, q, lang)
 	// Automatic: the site's notes failing goes on to GitHub's release
 	// list, as the release itself does (fallsBack, #8225)
-	if err != nil && os.Getenv("MAGPIE_NOTES_FEED") == "" && fallsBack(ctx) {
+	if err != nil && defaultSource && fallsBack(ctx, siteFeed) {
 		gh, gerr := githubNotes(ctx, q, lang)
 		if gerr != nil {
 			return nil, fmt.Errorf("%w; %w", err, gerr)
@@ -106,7 +116,7 @@ func askNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
 }
 
 // siteNotes is askNotes' list for q from the notes feed (NotesFeed).
-func siteNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
+func siteNotes(ctx context.Context, feed string, q url.Values, lang string) ([]Note, error) {
 	sq := url.Values{}
 	for k, v := range q {
 		sq[k] = v
@@ -114,7 +124,7 @@ func siteNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
 	if lang != "" {
 		sq.Set("lang", lang)
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", NotesFeed()+"?"+sq.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", feed+"?"+sq.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -298,8 +308,7 @@ func Stable() bool { return Channel() == settings.UpdateStable }
 
 // withChannel is feed asking for the channel's release on Stable or Daily,
 // and feed as it is on every version.
-func withChannel(feed string) string {
-	ch := Channel()
+func withChannel(feed, ch string) string {
 	if ch == "" {
 		return feed
 	}

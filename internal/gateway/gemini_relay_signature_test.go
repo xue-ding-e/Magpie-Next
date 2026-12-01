@@ -76,7 +76,8 @@ func TestRelayGeminiSignatureGoesBack(t *testing.T) {
 				t.Fatalf("no call in the reply:\n%s", out)
 			}
 			sigPost(t, s, c.path, fill(second[c.path], m[1]))
-			sent := (*bodies)[len(*bodies)-1]
+			captures := bodies()
+			sent := captures[len(captures)-1]
 			var call, result map[string]any
 			for _, m := range sent["messages"].([]any) {
 				m := m.(map[string]any)

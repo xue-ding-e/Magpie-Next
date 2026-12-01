@@ -52,11 +52,17 @@ func Summary(encrypted string) (summary string, ours, ok bool) {
 // msg nil for one of magpie's whose summary can't be read, which is left
 // out.
 func Message(encrypted string) (msg map[string]any, ours bool) {
+	return MessageWithPrefix(encrypted, Prefix+"\n")
+}
+
+// MessageWithPrefix fits the summary into its original paginated record
+// when Codex's full prefix would make the record grow.
+func MessageWithPrefix(encrypted, prefix string) (msg map[string]any, ours bool) {
 	summary, ours, ok := Summary(encrypted)
 	if !ok {
 		return nil, ours
 	}
-	return UserMessage(Prefix + "\n" + summary), true
+	return UserMessage(prefix + summary), true
 }
 
 // UserMessage is a Responses input message of the user's.

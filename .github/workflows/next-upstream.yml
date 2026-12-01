@@ -1,0 +1,66 @@
+name: Track official Magpie releases
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+    - cron: '47 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview or start the pinned release batch
+        type: choice
+        options: [preview, integrate]
+        default: preview
+      tag:
+        description: Optional official v0.1.N tag
+        type: string
+  workflow_run:
+    workflows: ['Next Windows portable package']
+    types: [completed]
+    branches: ['sync/upstream-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: next-upstream-${{ github.repository }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  preview:
+    if: github.repository == 'xue-ding-e/Magpie-Next' && github.ref == 'refs/heads/main' && (github.event.schedule == '17 */6 * * *' || inputs.mode == 'preview')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          fetch-tags: false
+          persist-credentials: false
+      - name: Preview the official delta
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python3 -I -B build/next-upstream.py preview --tag "$TAG"
+
+  integrate:
+    if: github.repository == 'xue-ding-e/Magpie-Next' && github.ref == 'refs/heads/main' && (github.event.schedule == '47 3 * * 1' || inputs.mode == 'integrate' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'sync/upstream-') && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # Queued integrations and retries reconcile the live main with the
+          # pinned batch. The callback's candidate SHA is checked separately.
+          ref: refs/heads/main
+          fetch-depth: 0
+          fetch-tags: false
+      - name: Stage or promote a verified candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MODE: ${{ github.event_name == 'workflow_run' && 'finish' || 'integrate' }}
+        run: python3 -I -B build/next-upstream.py "$MODE" --tag "$TAG"
