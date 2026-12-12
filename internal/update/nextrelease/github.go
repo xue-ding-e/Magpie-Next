@@ -69,7 +69,11 @@ func ListWithClient(ctx context.Context, client *http.Client) ([]ReleaseMetadata
 }
 
 func metadataClient(client *http.Client) *http.Client {
-	return &http.Client{Transport: client.Transport, Timeout: releaseReadLimit,
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return &http.Client{Transport: quotaTransport{base}, Timeout: releaseReadLimit,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 

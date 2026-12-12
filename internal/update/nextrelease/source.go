@@ -18,7 +18,8 @@ import (
 )
 
 const repository = "xue-ding-e/Magpie-Next"
-const downloadBase = "https://github.com/" + repository + "/releases/download/"
+const repoWeb = "https://github.com/" + repository
+const downloadBase = repoWeb + "/releases/download/"
 
 var hex40 = lazyre.New(`^[a-f0-9]{40}$`)
 var hex64 = lazyre.New(`^[a-f0-9]{64}$`)

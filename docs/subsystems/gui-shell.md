@@ -23,6 +23,15 @@ transport fixtures. They do not change Next's publisher or make Next's existing
 `sha256-unsigned` manifests signed. A failed Next check stays within its fixed
 repository and keeps source, sequence, platform, size and SHA-256 checks.
 
+When GitHub reports an exhausted REST quota, the Windows updater checks the
+same repository's public Latest redirect through the configured update proxy.
+It resolves that tag to its full commit, verifies the tagged manifest and both
+executable hashes against the published SHA256SUMS, and checks both file sizes.
+It rechecks Latest, the commit and SHA256SUMS before offering the release.
+Subsequent checks respect GitHub's reset or retry time. Release history also
+waits for the API quota to recover. The tag's release page remains available.
+See [latestWebRecord](../../internal/update/nextrelease/web.go).
+
 Windows desktop exports of saved Codex auth JSON create a directory and file
 with explicit owner and protected DACLs for the current process user, SYSTEM
 and Administrators. The writer checks the resulting descriptors before writing

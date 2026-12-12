@@ -49,7 +49,18 @@ func ReadReleaseRecord(ctx context.Context, observed ReleaseMetadata, channel st
 // publishes only after source/hash readback. Sequence validation and the native
 // high-water mark reject an older release being marked latest later.
 func LatestRecord(ctx context.Context, client *http.Client) (Record, error) {
-	var reader = recordReader{client: metadataClient(client), remaining: maxRecordBytes}
+	ctx, cancel := context.WithTimeout(ctx, releaseScanLimit)
+	defer cancel()
+	c := metadataClient(client)
+	record, err := latestAPIRecord(ctx, c)
+	if errors.Is(err, errAPIQuota) && ctx.Err() == nil {
+		return latestWebRecord(ctx, c)
+	}
+	return record, err
+}
+
+func latestAPIRecord(ctx context.Context, client *http.Client) (Record, error) {
+	var reader = recordReader{client: client, remaining: maxRecordBytes}
 	raw, err := reader.get(ctx, "/releases/latest", "application/vnd.github+json", maxReleasePage)
 	if err != nil {
 		return Record{}, err
