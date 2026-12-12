@@ -4279,14 +4279,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			i--
 			continue
 		}
+		timedRest, timedBack, allTimed := timedHeld(cands[i:])
 		if i < len(cands)-1 {
 			_, _, spent := quotaHeld(cands[i:])
-			if _, _, timed := timedHeld(cands[i:]); spent || timed {
+			if spent || allTimed {
 				// every key left is out of its allowance, resting until it
 				// is back, or every one left is limited till a time its
 				// vendor named: none is asked, and the agent is told so at
 				// once (#1772; hsjzg58958 on X)
 				cands = cands[:i+1]
+			} else if rest, ok := codexOverloadRest(c); ok {
+				// A timed overload cannot answer before its wait ends. A
+				// different account or model may be ready now.
+				if waitsOf(c.patience, patienceFallback) > 0 {
+					busyNow = noteBusyAt(busyNow, c, rest.Until)
+				}
+				continue
 			}
 		}
 		if by := accountSkipped(r.Context(), c.p, c.model); by != "" {
@@ -4886,6 +4894,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		})
 		held := false           // answered as its vendor did a moment ago, without asking
 		heldRestricted := false // held as an account its vendor restricted (restrictedHeld)
+		heldOverload := false   // its model is waiting out an explicit Codex overload
 		var heldBack time.Time  // when the first of those held out of their allowance is back
 		var queued int64        // ms it waited for a slot of its key's or account's
 		var laneErr error       // turned away by its key's or account's queue
@@ -4921,6 +4930,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// using this one rests that model of it alone (remoteModelRest)
 			noteMember(hw, r, c.p, c.model)
 			writeError(hw, from, call.Status, msg)
+		} else if allTimed && last && time.Now().Before(timedBack) && timedCodexOverload(c, timedRest) {
+			held, heldOverload, call.Status, call.Error = true, true, timedRest.Status, c.p.Name+": "+timedRest.Error
+			noteMember(hw, r, c.p, c.model)
+			writeCodexOverloadRest(hw, from, timedRest, timedBack)
 		} else if rested, back, ok := timedHeld(cands[i:]); ok && last {
 			// it rests on a 429 till the time its vendor named, and so
 			// does every one that was left (hsjzg58958 on X: limited for
@@ -5145,6 +5158,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			break
 		}
 		hw.settle()
+		hw.keepOverloadRetry()
 		if hw.handedOver {
 			// its refusal came after its reasoning went to the agent: the
 			// next try's stream follows it as the same reply
@@ -6147,7 +6161,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			}
 			continue
 		}
-		if wait, ok := keptAgain(aff, c, hw, keptAsked); ok && !last && !kept.tooQuiet(wait) {
+		if !held && hw.failed() && !hw.refused && !hw.turnedAway && codexOverloadWait(c, hw.code(), hw.header, hw.errBody(), time.Now()) > 0 {
+			// Share the upstream deadline before this request waits or
+			// fails over, so another request cannot immediately retry it.
+			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
+			try.Fail, try.Rest = rest.Why, &rest
+		}
+		if wait, ok := keptAgain(aff, c, hw, keptAsked); ok && try.Rest == nil && !last && !kept.tooQuiet(wait) {
 			// the one the conversation is kept on, for what its vendor
 			// cached of it, failed a way that passes — overloaded, a 5xx,
 			// timed out, not a rate limit, quota or sign-in: it is asked
@@ -6176,7 +6196,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 			}
 			var rest Rest
-			if hw.modelState {
+			if try.Rest != nil {
+				rest = *try.Rest
+			} else if hw.modelState {
 				// WorkBuddy's 400 11133, its code gone from the body
 				// told in the agent's shape: nobody rests (wbModelState)
 				rest = modelMoment(failureOf(c, hw.code(), hw.errBody()), hw.code(), time.Now())
@@ -6209,7 +6231,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// (spentAfter) and the agent is told theirs
 		lastSpent := last && isGroup && len(busyNow) > 0 && !hw.passing && hw.failed() && !busyFor(c, hw.code(), hw.errBody()) &&
 			slices.Contains([]string{failQuota, failCredit}, failure(hw.code(), hw.errBody())) && !spentAfter([]candidate{c})
-		if _, same := passingFor(c, hw.code(), hw.header, hw.errBody(), again); last && patience > 0 && !protected && !sameRefusal && !hw.turnedAway && !hw.refused && hw.failed() && (busyFor(c, hw.code(), hw.errBody()) && (!routedThere(hw.header) || len(busyNow) > 0) || lastSpent) &&
+		if _, same := passingFor(c, hw.code(), hw.header, hw.errBody(), again); last && patience > 0 && !heldOverload && !protected && !sameRefusal && !hw.turnedAway && !hw.refused && hw.failed() && (busyFor(c, hw.code(), hw.errBody()) && (!routedThere(hw.header) || len(busyNow) > 0) || lastSpent) &&
 			(isGroup || !codexReset(hw.code(), hw.errBody())) &&
 			(len(busyNow) > 0 || waitsOf(c.patience, patienceFallback) > 0 && !same) {
 			// every member has failed, each in a way that passes — busy,
@@ -6237,7 +6259,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if memberWait == 0 {
 				memberWait = patience
 			}
-			if next, wait, ok := replan(busyNow, rounds, waitFrom, patienceFallback); ok && !kept.tooQuiet(wait) && !kept.outlives(wait) {
+			if next, pending, wait, ok := replan(busyNow, rounds, waitFrom, patienceFallback); ok && !kept.tooQuiet(wait) && !kept.outlives(wait) {
 				try.Fail, try.Again = failureOf(c, hw.code(), hw.errBody()), wait.Milliseconds()
 				if lastSpent {
 					rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
@@ -6250,7 +6272,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				}
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 				skipped = append(skipped, c.label()+": "+call.Error)
-				rounds, busyNow = rounds+1, nil
+				rounds, busyNow = rounds+1, pending
 				if pauseAlive(r.Context(), w, kept, streams, start, wait, readdressedOf(next)) {
 					cands = append(cands[:i+1:i+1], next...)
 					continue
@@ -6261,7 +6283,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				break
 			}
 		}
-		if wait, ok := passingFor(c, hw.code(), hw.header, hw.errBody(), again); ok && !protected && !sameRefusal && !hw.turnedAway && hw.failed() && waitFrom.IsZero() && !kept.tooQuiet(wait) && !kept.outlives(wait) {
+		if wait, ok := passingFor(c, hw.code(), hw.header, hw.errBody(), again); ok && !heldOverload && !protected && !sameRefusal && !hw.turnedAway && hw.failed() && waitFrom.IsZero() && !kept.tooQuiet(wait) && !kept.outlives(wait) {
 			// nobody else is left: the same one again, after a moment (not
 			// what Antigravity turned away: it turns it away again; nor
 			// once the group's patience is spent)
@@ -8633,6 +8655,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		if p.VendorPreset() == "openrouter" && openRouterSharedPool(b) {
 			markOpenRouterSharedPool(w)
 		}
+		keepCodexOverloadRetry(res.Header, res.StatusCode, b)
 		keepRetry(w.Header(), res.Header, b)
 		u.ErrType = provider.ErrorType(b)
 		if codexOutRefusal(p, proto, res.StatusCode, b) {
@@ -10886,6 +10909,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		if p.VendorPreset() == "openrouter" && openRouterSharedPool(b) {
 			markOpenRouterSharedPool(w)
 		}
+		keepCodexOverloadRetry(res.Header, res.StatusCode, b)
 		keepRetry(w.Header(), res.Header, b)
 		u.ErrType = provider.ErrorType(b)
 		if turnedAway {
@@ -10978,6 +11002,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		// the vendor failing, with the status its words would have come
 		// with: a minute limit in a 200 stream is a 429, not a 502
 		resetsOn(w, col.errResets)
+		keepLaterRetry(w.Header(), col.errWait, time.Now())
 		return writeVendorError(w, from, cmp.Or(col.errStatus, streamStatus(said)), nameOnce(p, said), col.errSaid), said
 	}
 	if col.err == "" && !ended && saysItsEnd(p, actual, model) && r.Context().Err() == nil && endsAtProbeCap(actual, request.MaxTokens, spent) {

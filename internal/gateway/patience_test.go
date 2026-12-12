@@ -22,7 +22,7 @@ func TestPatienceIsUsedUp(t *testing.T) {
 		rounds := 0
 		for {
 			list := []busyTry{{c: candidate{p: provider.Provider{ID: "a"}, model: "m"}, ready: time.Now()}}
-			_, wait, ok := replan(list, rounds, time.Now().Add(-waited), patience)
+			_, _, wait, ok := replan(list, rounds, time.Now().Add(-waited), patience)
 			if !ok {
 				break
 			}
@@ -34,6 +34,21 @@ func TestPatienceIsUsedUp(t *testing.T) {
 		if waited > patience || waited < patience-replanLongest() {
 			t.Errorf("patience %s: %d rounds paused %s", patience, rounds, waited)
 		}
+	}
+}
+
+func TestPatienceKeepsMembersWaitingForTheirOwnRetryAfter(t *testing.T) {
+	now := time.Now()
+	soon := busyTry{c: candidate{p: provider.Provider{ID: "soon"}}, ready: now}
+	later := busyTry{c: candidate{p: provider.Provider{ID: "later"}}, ready: now.Add(40 * time.Second)}
+	tooLate := busyTry{c: candidate{p: provider.Provider{ID: "too-late"}}, ready: now.Add(332 * time.Second)}
+	next, pending, _, ok := replan([]busyTry{soon, later, tooLate}, 0, now, time.Minute)
+	if !ok || len(next) != 1 || next[0].p.ID != "soon" || len(pending) != 1 || pending[0].c.p.ID != "later" {
+		t.Fatalf("ready %v, pending %v, want soon ready and later waiting", next, pending)
+	}
+	next, pending, wait, ok := replan(pending, 1, now, time.Minute)
+	if !ok || len(next) != 1 || next[0].p.ID != "later" || len(pending) != 0 || time.Now().Add(wait).Before(later.ready) {
+		t.Fatalf("retry after %v: ready %v, pending %v, want later at %v", wait, next, pending, later.ready)
 	}
 }
 

@@ -1958,11 +1958,13 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 			// rested eight Plus accounts each up to the 10-minute cap,
 			// "failed 5 times in a row", and left nothing to answer). It
 			// says nothing of the account: its model sits out a moment on
-			// it, as long as the vendor's Retry-After asks up to a minute,
-			// and no failure is counted, so the next overload rests it as
-			// briefly and its own failures climb as they did
+			// it. ChatGPT's explicit wait stands up to longestWait. Other
+			// overload waits are capped at a minute. No failure is counted
+			// on the account's or model's backoff ladder.
 			d, r.By = overloadRest, "cooldown"
-			if w := retryAfter(header, now); w > 0 {
+			if w := codexOverloadWait(c, status, header, body, now); w > 0 {
+				d, r.By = w, "retry-after"
+			} else if w := retryAfterValue(header.Get("Retry-After"), now); w > 0 {
 				d, r.By = min(w, overloadRestMost), "retry-after"
 			}
 			break
@@ -2746,14 +2748,7 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 // retryAfterSaid is retryAfter as the vendor said it, not held to the
 // longest wait: the time a limit's notice is shown till (limitEnd).
 func retryAfterSaid(h http.Header, now time.Time) time.Duration {
-	var d time.Duration
-	if v := h.Get("Retry-After"); v != "" {
-		if n, err := strconv.ParseFloat(v, 64); err == nil {
-			d = time.Duration(n * float64(time.Second))
-		} else if t, err := http.ParseTime(v); err == nil {
-			d = t.Sub(now)
-		}
-	}
+	d := retryAfterValue(h.Get("Retry-After"), now)
 	for k, vs := range h {
 		k = strings.ToLower(k)
 		if d > 0 || len(vs) == 0 || !strings.Contains(k, "reset") || !strings.Contains(k, "ratelimit") {
@@ -2772,6 +2767,18 @@ func retryAfterSaid(h http.Header, now time.Time) time.Duration {
 		return 0
 	}
 	return d
+}
+
+// retryAfterValue reads just Retry-After, with no rate-limit reset fallback.
+func retryAfterValue(value string, now time.Time) time.Duration {
+	if n, err := strconv.ParseFloat(value, 64); err == nil {
+		if n > 0 && n*float64(time.Second) < 1<<63 {
+			return time.Duration(n * float64(time.Second))
+		}
+	} else if t, err := http.ParseTime(value); err == nil {
+		return max(t.Sub(now), 0)
+	}
+	return 0
 }
 
 var allowances = provider.Allowances

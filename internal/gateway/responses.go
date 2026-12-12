@@ -2082,7 +2082,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			if status == 0 {
 				status = namedEventStatus(data)
 			}
-			emit(Event{Kind: KError, Text: cmp.Or(msg, streamErrorText(data)), Code: code, Status: status, Said: said, Resets: saidResets(data, time.Now())})
+			emit(Event{Kind: KError, Text: cmp.Or(msg, streamErrorText(data)), Code: code, Status: status, Said: said, Wait: codexOverloadEventWait(data), Resets: saidResets(data, time.Now())})
 			return nil
 		}
 		// the reply ends: every call still waiting goes before its stop
@@ -2121,7 +2121,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if status == 0 {
 			status = namedEventStatus(data)
 		}
-		emit(Event{Kind: KError, Text: cmp.Or(msg, streamErrorText(data)), Code: code, Status: status, Said: said, Resets: saidResets(data, time.Now())})
+		emit(Event{Kind: KError, Text: cmp.Or(msg, streamErrorText(data)), Code: code, Status: status, Said: said, Wait: codexOverloadEventWait(data), Resets: saidResets(data, time.Now())})
 	}
 	return nil
 }

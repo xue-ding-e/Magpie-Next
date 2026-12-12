@@ -16,8 +16,8 @@ const chatgptOverloaded = `{"error":{"type":"service_unavailable_error","code":"
 
 // An upstream overload is the vendor's moment, not the account's fault:
 // every Codex account that met ChatGPT's 529 server_is_overloaded rests
-// its model alone, briefly (a Retry-After honoured up to a minute), and
-// counts no failure, however often it comes. Before, each overload counted
+// its model alone for the Retry-After it was given and counts no failure,
+// however often it comes. Before, each overload counted
 // as the account failing: "failed 5 times in a row", every one of the
 // eight accounts resting up to the 10-minute cap, and nothing left to
 // answer the user (celestial_eagle_99230 on Discord).
@@ -65,11 +65,10 @@ func TestOverloadRestsNoAccount(t *testing.T) {
 	}
 }
 
-// The rest an overload takes is the same each time and counts nothing,
-// for every vendor's way of saying it; a Retry-After is honoured up to a
-// minute. The account's own failures, a 401 and a usage limit, rest it
-// as before, and climb the ladder from where the overloads left it.
-func TestOverloadRestIsShortAndFlat(t *testing.T) {
+// An overload without a retry hint rests the model briefly. An explicit
+// ChatGPT wait can exceed the cap that applies to other providers. None
+// of these rests counts on the backoff ladder for account failures.
+func TestOverloadRestHonorsWaitWithoutBackoff(t *testing.T) {
 	fresh(t)
 	s := New()
 	c := candidate{p: provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex", User: "me@example.com"}}, model: "gpt-6-sol", rest: "codex@me@example.com"}
@@ -101,11 +100,29 @@ func TestOverloadRestIsShortAndFlat(t *testing.T) {
 		})
 	}
 
-	h := http.Header{}
-	h.Set("Retry-After", "600")
-	over()
-	if r := s.restAfter(c, 529, h, []byte(chatgptOverloaded)); r.By != "retry-after" || time.Until(r.Until) > overloadRestMost {
-		t.Fatalf("Retry-After 600: rests %v by %s", time.Until(r.Until).Round(time.Second), r.By)
+	anthropic := candidate{p: provider.Provider{ID: "anthropic"}, model: "claude-sonnet", rest: "anthropic"}
+	for _, x := range []struct {
+		name      string
+		candidate candidate
+		body      string
+		retry     string
+		want      time.Duration
+	}{
+		{"ChatGPT deadline", c, chatgptOverloaded, "600", 10 * time.Minute},
+		{"ChatGPT wait ceiling", c, chatgptOverloaded, "7200", longestWait},
+		{"Anthropic wait ceiling", anthropic, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, "600", overloadRestMost},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			over()
+			h := http.Header{"Retry-After": {x.retry}}
+			started := time.Now()
+			r := s.restAfter(x.candidate, 529, h, []byte(x.body))
+			ended := time.Now()
+			if r.By != "retry-after" || r.Why != failOther || r.Failures != 0 || r.Key != x.candidate.restID() ||
+				r.Until.Before(started.Add(x.want)) || r.Until.After(ended.Add(x.want)) {
+				t.Fatalf("Retry-After %s: got %+v with wait %v, want a model rest of %v", x.retry, r, r.Until.Sub(started), x.want)
+			}
+		})
 	}
 
 	// a plain 5xx is the account's failure, as before: the first step,

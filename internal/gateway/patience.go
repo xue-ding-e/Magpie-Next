@@ -130,11 +130,20 @@ func busyStatus(status int) bool {
 // noteBusy adds c to the members to ask again, once, with when its vendor
 // said it may be asked.
 func noteBusy(list []busyTry, c candidate, header http.Header) []busyTry {
-	if slices.ContainsFunc(list, func(b busyTry) bool { return b.c.restKey() == c.restKey() && b.c.effort == c.effort }) {
-		return list
-	}
 	now := time.Now()
-	return append(list, busyTry{c: c, ready: now.Add(retryAfter(header, now))})
+	return noteBusyAt(list, c, now.Add(retryAfter(header, now)))
+}
+
+func noteBusyAt(list []busyTry, c candidate, ready time.Time) []busyTry {
+	for i, b := range list {
+		if b.c.restID() == c.restID() && b.c.effort == c.effort {
+			if ready.After(b.ready) {
+				list[i].ready = ready
+			}
+			return list
+		}
+	}
+	return append(list, busyTry{c: c, ready: ready})
 }
 
 // waitsOf is how long a member may be kept for replan: its own Patience
@@ -162,61 +171,56 @@ func maxWaits(cands []candidate, fallback time.Duration) time.Duration {
 	return m
 }
 
-// replan is, of the members that failed so in this round, those to ask
-// again and the pause before: retryPause doubled each round up to
-// replanLongest, and as long as the soonest Retry-After. Each member's
+// replan returns the members ready after the next pause and the members
+// still waiting. The pause doubles up to replanLongest, and covers at
+// least the soonest Retry-After. Each member's
 // own Patience budget (#2410) is counted from waitFrom; a member whose
 // budget is spent, or Off, is left out. ok is false when the rounds are
 // spent, or no member still has budget covering the pause.
-func replan(list []busyTry, round int, waitFrom time.Time, fallback time.Duration) ([]candidate, time.Duration, bool) {
+func replan(list []busyTry, round int, waitFrom time.Time, fallback time.Duration) ([]candidate, []busyTry, time.Duration, bool) {
 	if len(list) == 0 || round >= replanRounds {
-		return nil, 0, false
+		return nil, nil, 0, false
 	}
 	now := time.Now()
-	wait := min(retryPause<<(round+1), replanLongest())
-	// a vendor's time is read in whole seconds: one back within a second
-	// past a member's budget is asked as the budget ends, not given up on
+	earliest := now.Add(min(retryPause<<(round+1), replanLongest()))
+	// A vendor's wait can round to a whole second. Give a member back
+	// within a second of its budget that time, and wait until it is ready
 	// (zoecats on Discord: "will reset in 1 minutes" against the minute a
 	// lone provider waits by default, which the moment between the
 	// failure and its note put a hair past)
-	list = slices.Clone(list)
-	for i, b := range list {
-		if budget := waitsOf(b.c.patience, fallback); budget > 0 {
-			end := waitFrom.Add(budget)
-			if b.ready.After(end) && !b.ready.After(end.Add(time.Second)) {
-				list[i].ready = end
-			}
-		}
-	}
-	soonest := list[0].ready
-	for _, b := range list[1:] {
-		soonest = minTime(soonest, b.ready)
-	}
-	wait = max(wait, soonest.Sub(now))
-	at := now.Add(wait)
 	var alive []busyTry
+	var soonest time.Time
 	for _, b := range list {
 		budget := waitsOf(b.c.patience, fallback)
 		if budget <= 0 {
 			continue
 		}
-		if at.After(waitFrom.Add(budget)) {
+		end := waitFrom.Add(budget)
+		if b.ready.After(end) && !b.ready.After(end.Add(time.Second)) {
+			end = b.ready
+		}
+		if earliest.After(end) || b.ready.After(end) {
 			continue // this member's budget is spent
 		}
 		alive = append(alive, b)
+		if soonest.IsZero() || b.ready.Before(soonest) {
+			soonest = b.ready
+		}
 	}
 	if len(alive) == 0 {
-		return nil, 0, false
+		return nil, nil, 0, false
 	}
-	var next, later []candidate
+	at := now.Add(max(earliest.Sub(now), soonest.Sub(now)))
+	var next []candidate
+	var pending []busyTry
 	for _, b := range alive {
 		if b.ready.After(at) {
-			later = append(later, b.c) // still asking for time: after those back
+			pending = append(pending, b)
 			continue
 		}
 		next = append(next, b.c)
 	}
-	return append(next, later...), wait, true
+	return next, pending, at.Sub(now), true
 }
 
 func minTime(a, b time.Time) time.Time {

@@ -80,13 +80,13 @@ func TestReporterResetFitsTheDefaultPatience(t *testing.T) {
 	c := candidate{p: provider.Provider{ID: "lan"}, model: "m"}
 	waitFrom := time.Now()
 	list := noteBusy(nil, c, h)
-	next, wait, ok := replan(list, 0, waitFrom, singlePatience)
+	next, _, wait, ok := replan(list, 0, waitFrom, singlePatience)
 	if !ok || len(next) != 1 || wait < 59*time.Second || wait > time.Minute {
 		t.Fatalf("replan %v %v %v: want the one asked again after its minute", next, wait, ok)
 	}
 	for _, past := range []time.Duration{1500 * time.Millisecond, time.Hour} {
 		list := []busyTry{{c: c, ready: waitFrom.Add(singlePatience + past)}}
-		if _, _, ok := replan(list, 0, waitFrom, singlePatience); ok {
+		if _, _, _, ok := replan(list, 0, waitFrom, singlePatience); ok {
 			t.Errorf("back %v past the budget: asked again", past)
 		}
 	}

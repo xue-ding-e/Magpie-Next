@@ -558,7 +558,20 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				h.mu.Unlock()
 			}
 		case KError:
-			if ev.Code == "" && cont.possible() && !inGroupTry(r.Context()) {
+			if ev.Wait > 0 {
+				// The translated event can lose the upstream's headers.
+				// Keep its wait with the held response before passing it on.
+				if h, ok := w.(*holdWriter); ok {
+					h.mu.Lock()
+					if !h.passing {
+						keepLaterRetry(h.header, ev.Wait, time.Now())
+					}
+					h.mu.Unlock()
+				} else if !sw.begun {
+					keepLaterRetry(w.Header(), ev.Wait, time.Now())
+				}
+			}
+			if ev.Wait == 0 && ev.Code == "" && cont.possible() && !inGroupTry(r.Context()) {
 				// held while the reply may yet go on; sent when it can't
 				failed, failedCode, failedStatus, cut = ev.Text, ev.Code, ev.Status, true
 				errNamed = ev.Status
@@ -662,6 +675,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				if p.VendorPreset() == "openrouter" && openRouterSharedPool(b) {
 					markOpenRouterSharedPool(w)
 				}
+				keepCodexOverloadRetry(res.Header, res.StatusCode, b)
 				keepRetry(w.Header(), res.Header, b)
 				u.ErrType = provider.ErrorType(b)
 				if turnedAway {

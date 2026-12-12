@@ -1601,8 +1601,8 @@ func quotaHeld(cs []candidate) (Rest, time.Time, bool) {
 	return first, back, len(cs) > 0
 }
 
-// timedHeld is, when every candidate of cs rests on a 429 for as long as
-// its vendor said (vendorTimed), the rest of the first, and when the first
+// timedHeld is, when every candidate of cs rests on a timed 429 or Codex
+// overload (vendorTimed), the rest of the first, and when the first
 // of them is back. Asked before then, each is refused the same, and asked
 // every time the agent tries again it is the vendor's to judge: hsjzg58958
 // on X, two accounts each limited for 300 seconds were asked again about
@@ -1638,6 +1638,9 @@ func timedHeld(cs []candidate) (Rest, time.Time, bool) {
 // named: its Retry-After or rate-limit reset headers, or the reset its
 // refusal gave (rateRest, Rest.By "retry-after" or "resets").
 func vendorTimed(c candidate, r Rest) bool {
+	if timedCodexOverload(c, r) {
+		return true
+	}
 	if r.there || r.Status != http.StatusTooManyRequests || r.By != "retry-after" && r.By != "resets" {
 		return false
 	}
@@ -3968,6 +3971,12 @@ func (h *holdWriter) settle() {
 	}
 }
 
+func (h *holdWriter) keepOverloadRetry() {
+	if !h.passing && h.code() >= 500 {
+		keepCodexOverloadRetry(h.header, h.code(), h.errBody())
+	}
+}
+
 // settleLegal reads a try that failed with a 451 (legalRefused) as the
 // vendor refusing the request: its error status, a 200 carrying such an
 // error, or a stream's error event naming it, before any of it went to
@@ -5373,7 +5382,7 @@ func pinTo(raw string, cands []candidate, pl planned, from provider.Protocol, of
 		if !ok && c.restID() != c.restKey() {
 			r, ok = restOf(c.restID())
 		}
-		if ok {
+		if ok && !timedCodexOverload(c, r) {
 			rests = append(rests, fmt.Sprintf("%s rests until %s (%s)", c.label(), r.Until.Format(time.RFC3339), r.Why))
 			continue
 		}

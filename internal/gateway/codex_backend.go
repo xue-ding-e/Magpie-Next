@@ -1203,6 +1203,24 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			return
 		}
 	}
+	// A native turn shares the pool's cooldown for its signed-in model.
+	var overloadCandidate candidate
+	if r.Method == http.MethodPost && rest == "/responses" && on == nil && base == provider.CodexBase {
+		if p, ok := codexRelayedAccount(base, r.Header, on); ok {
+			overloadCandidate = candidate{p: p, model: modelOf(body), rest: p.ID}
+			if held, ok := codexOverloadRest(overloadCandidate); ok {
+				if s.codexFallsBack(r, body0) {
+					s.codexFallBack(w0, r, body0, &keptAlive{proto: provider.Responses, told: start, streams: streamOf(body0)})
+					return
+				}
+				writeCodexOverloadRest(w, provider.Responses, held, held.Until)
+				s.record(Call{Time: start, From: provider.Responses, To: provider.Responses, Model: overloadCandidate.model,
+					Provider: p.ID, Agent: callerOf(r).agent, Kind: callKind(r.Header), Status: held.Status,
+					Millis: time.Since(start).Milliseconds(), Error: held.Error, headers: headerLogOf(r.Context())})
+				return
+			}
+		}
+	}
 	var maskedHits maskHits
 	// the ChatGPT sign-in the user set to go unmasked, and its fallbacks
 	// (codexFallBack masks for its own route), gets the turn as written
@@ -1268,7 +1286,8 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 	// nothing yet (#1418), which Codex doesn't ask again for — is asked
 	// again of it, as the accounts loop asks its last account, the same
 	// bytes with the same sign-in, and then of the subscription's
-	// fallbacks; nobody rests for it (夜松云 on Discord)
+	// fallbacks; only an overload giving a retry time rests the model
+	// (夜松云 on Discord)
 	overload := r.Method == http.MethodPost && rest == "/responses" && base == provider.CodexBase && on == nil
 	streams := streamOf(body)
 	kept := &keptAlive{proto: provider.Responses, told: start, streams: streams,
@@ -1634,12 +1653,16 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 					}
 				}
 			}
-			if overload && busyAgain < lastRetries && res.StatusCode >= 400 {
+			if overload && res.StatusCode >= 400 {
 				// the backend too busy for the turn, said as its status
 				msg, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 				res.Body.Close()
 				res.Body = io.NopCloser(bytes.NewReader(msg))
 				if codexBusy(res.StatusCode, msg) {
+					keepCodexOverloadRetry(res.Header, res.StatusCode, msg)
+					if codexOverloadWait(overloadCandidate, res.StatusCode, res.Header, msg, time.Now()) > 0 {
+						s.restAfter(overloadCandidate, res.StatusCode, res.Header, msg)
+					}
 					if wait, ok := passing(res.StatusCode, res.Header, msg, busyAgain); ok {
 						if !askAgain(res.StatusCode, provider.APIError(msg, res.Status), wait) {
 							return
@@ -1868,11 +1891,15 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			break
 		}
 		hw.settle()
+		hw.keepOverloadRetry()
 		if hw.mayAskAgain() && hw.failure != 0 && !hw.refused && codexBusy(hw.failure, hw.errBody()) && r.Context().Err() == nil {
 			// the backend too busy for the turn, said on its stream before
 			// any of the reply (#1418)
 			said := "OpenAI: " + string(hw.errBody())
-			if wait, ok := passing(hw.failure, res.Header, hw.errBody(), busyAgain); ok {
+			if codexOverloadWait(overloadCandidate, hw.failure, hw.header, hw.errBody(), time.Now()) > 0 {
+				s.restAfter(overloadCandidate, hw.failure, hw.header, hw.errBody())
+			}
+			if wait, ok := passing(hw.failure, hw.header, hw.errBody(), busyAgain); ok {
 				res.Body.Close()
 				if !askAgain(hw.failure, said, wait) {
 					return

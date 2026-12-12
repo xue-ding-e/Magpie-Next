@@ -825,6 +825,7 @@ type collector struct {
 	errCode   string
 	errSaid   json.RawMessage
 	errResets time.Time
+	errWait   time.Duration
 }
 
 func (c *collector) last(k Kind) *Part {
@@ -949,6 +950,7 @@ func (c *collector) add(ev Event) {
 		}
 	case KError:
 		c.err, c.errStatus, c.errCode, c.errSaid, c.errResets = ev.Text, ev.Status, ev.Code, ev.Said, ev.Resets
+		c.errWait = ev.Wait
 	case KSearch:
 		c.closeTool()
 		c.res.Parts = append(c.res.Parts, Part{Kind: Search, Text: ev.Text, Hits: ev.Hits})
