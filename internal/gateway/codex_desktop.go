@@ -200,8 +200,7 @@ func CodexDesktopCatalog() (b []byte, ok bool) {
 		if !revoked && len(own) == 0 {
 			return nil, false
 		}
-		b, err := json.MarshalIndent(map[string]any{"models": codexMerged(own, true)}, "", " ")
-		return b, err == nil
+		return localCodexList(own, true)
 	}
 	if body == nil {
 		return nil, false
@@ -213,7 +212,13 @@ func CodexDesktopCatalog() (b []byte, ok bool) {
 	if json.Unmarshal(body, &list) != nil || len(list.Models) == 0 {
 		return nil, false
 	}
-	b, err := json.MarshalIndent(map[string]any{"models": codexMerged(list.Models, false)}, "", " ")
+	return localCodexList(list.Models, false)
+}
+
+func localCodexList(models []any, cached bool) ([]byte, bool) {
+	entries := codexMerged(models, cached)
+	codexcat.LocalUltra(entries)
+	b, err := json.MarshalIndent(map[string]any{"models": entries}, "", " ")
 	if err != nil {
 		return nil, false
 	}

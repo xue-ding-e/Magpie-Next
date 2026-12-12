@@ -25,6 +25,8 @@ const modelUsage = `usage:
   magpie model efforts <provider/model> <l>,<l>  offer only these of them, e.g. low,medium,high
   magpie model efforts <provider/model> --reset  offer every level it has again
   magpie model efforts <provider/model> off      send it no reasoning field at all
+  magpie model ultra-effort codex/<model> [level|--reset]
+                                                 show or set the level Ultra uses in local Codex catalogs
   magpie model price <provider/model>            what the model costs you, and what you said it costs
   magpie model price <provider/model> <in>,<out>,<cache read>,<cache write>
                                                  say what it costs, in USD per million tokens, all four parts as
@@ -163,6 +165,8 @@ func modelCmd(args []string) error {
 		return modelName(args[1:])
 	case "efforts", "effort", "levels":
 		return modelEfforts(args[1:])
+	case "ultra-effort":
+		return modelUltraEffort(args[1:])
 	case "price", "cost":
 		return modelPrice(args[1:])
 	case "prices":
@@ -283,6 +287,31 @@ func modelName(args []string) error {
 	} else {
 		fmt.Println(green.Render("✓"), id, muted.Render("is called"), bold.Render(strings.Join(strings.Fields(name), " ")))
 	}
+	return nil
+}
+
+func modelUltraEffort(args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("usage: magpie model ultra-effort codex/<model> [level|--reset]")
+	}
+	p, model, err := modelRef(args[0])
+	if err != nil {
+		return err
+	}
+	if p.ID != "codex" {
+		return fmt.Errorf("choose a ChatGPT subscription model as codex/model")
+	}
+	if len(args) == 2 {
+		level := args[1]
+		if level == "--reset" {
+			level = ""
+		}
+		if err := agent.SetModelPrefs(p.ID, map[string]provider.ModelPref{model: {UltraEffort: &level}}); err != nil {
+			return err
+		}
+	}
+	ref := p.ID + "/" + model
+	fmt.Println(ref, "Ultra:", cmp.Or(settings.Load().ModelCodexUltraEfforts[ref], "default"))
 	return nil
 }
 

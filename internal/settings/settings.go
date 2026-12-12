@@ -1309,6 +1309,9 @@ type Settings struct {
 	// override for Codex's running conversations. Levels are those in
 	// provider.MemberEfforts; Codex also keeps its Ultra selection here.
 	AgentEfforts map[string]string `json:"agentEfforts,omitempty"`
+	// ModelCodexUltraEfforts selects the effort Ultra uses for each ChatGPT
+	// model in the catalogs written for local Codex clients.
+	ModelCodexUltraEfforts map[string]string `json:"modelCodexUltraEfforts,omitempty"`
 	// OrderedModels is the order an agent's lists put its models in, by
 	// agent id and then entry id, as the user dragged them on the Agents
 	// page (Codex's, #855): the ones named first, any other after them.

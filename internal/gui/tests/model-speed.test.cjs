@@ -37,9 +37,9 @@ const groups = () => ({
     memberInfo: gmembers.map((id) => ({ id, ready: true, fast: true, canFast: true, ultraOK: id.endsWith("sol") })) }],
 });
 
-function serve(lang, saves, posts) {
+function serve(lang, saves, posts, provider = relay) {
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
-  const list = { providers: [relay], presets: [], excluded: [], gateway: { running: true, window: true } };
+  const list = { providers: [provider], presets: [], excluded: [], gateway: { running: true, window: true } };
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     const json = (data) => route.fulfill({ json: data });
@@ -67,6 +67,29 @@ const say = (page, lang, s) => page.evaluate(([l, s]) => (l === "en" ? s : I18N[
 const launch = (engine) => (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a Codex subscription stages only the chosen model's Ultra mapping`, async (t) => {
+    const browser = await launch(engine);
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    const saves = [], models = ["sol", "astra"].map((family) => ({
+      id: "gpt-6.2-" + family, on: true, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    }));
+    const provider = { ...relay, id: "codex", name: "Codex", models, chosen: models.map((m) => m.id),
+      account: { agent: "codex", agentName: "Codex", user: "me@example.com", logins: [{ user: "me@example.com", active: true, on: true }] } };
+    await page.route("**/*", serve("en", saves, [], provider));
+    await page.goto("http://magpie.test/?view=providers");
+    await page.locator(".row.provider", { hasText: "Codex" }).first().click();
+    const editor = page.locator("#modal:not([hidden]) .editor");
+    await editor.getByRole("button", { name: "Model settings", exact: true }).click();
+    const pick = (slug) => editor.locator(".mname", { has: page.getByText(slug, { exact: true }) }).getByRole("button", { name: "Codex Ultra effort" });
+    await pick("gpt-6.2-sol").click();
+    await page.locator(".proto-menu").getByText(/^max$/i).first().click();
+    assert.equal((await pick("gpt-6.2-astra").textContent()).trim(), "Default");
+    const saved = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/provider/save");
+    await editor.locator(".bar button.primary").click();
+    assert.deepEqual((await saved).postDataJSON().modelPrefs, { "gpt-6.2-sol": { ultraEffort: "max" } });
+  });
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
     for (const width of [1200, 420]) {
       test(`${engine} ${lang} ${width}px: a model's speed is set in Model settings`, async (t) => {

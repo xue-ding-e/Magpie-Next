@@ -46,6 +46,16 @@ The Codex gateway effort picker gets its options for a stopped WSL
 distribution from Magpie's model catalog. It can display the available
 efforts without opening the distribution's Codex configuration.
 
+In the Codex subscription's **Model settings**, **Codex Ultra effort** chooses
+the concrete level Ultra selects for that model in Magpie's local Codex
+catalogs. Use `magpie model ultra-effort codex/<model> <level>` from the CLI,
+with `--reset` to restore the model's own mapping. Each refresh
+applies the saved choice when the entry offers both Ultra and the target.
+Explicit levels, the new-session default and the multi-agent version retain
+their own settings. A new chat reads the updated catalog; an already loaded
+chat can keep its earlier model metadata until Codex restarts.
+See [local_ultra.go](../../internal/codexcat/local_ultra.go).
+
 ## Responsibilities and sources of truth
 
 | Part | Responsibility | Source |

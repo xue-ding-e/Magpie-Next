@@ -591,8 +591,9 @@ func modelAPI(proto Protocol) bool {
 // place of Price, what the user said it costs (SetModelPrice, #819), and
 // Kind "" what its vendor's list says it makes (SetModelKind, #1399).
 type ModelPref struct {
-	Name    *string   `json:"name,omitempty"`
-	Efforts *[]string `json:"efforts,omitempty"`
+	UltraEffort *string   `json:"ultraEffort,omitempty"` // the level Ultra uses in the local Codex catalog
+	Name        *string   `json:"name,omitempty"`
+	Efforts     *[]string `json:"efforts,omitempty"`
 	// Reasonless, set, is SetModelReasonless's word: true for no
 	// reasoning ask, false to take that back
 	Reasonless *bool          `json:"reasonless,omitempty"`
@@ -644,6 +645,11 @@ func SetModelPrefs(pid string, prefs map[string]ModelPref) error {
 	err := func() error {
 		for _, model := range slices.Sorted(maps.Keys(prefs)) {
 			m, ref := prefs[model], pid+"/"+model
+			if m.UltraEffort != nil {
+				if err := set(setCodexUltraEffort(ref, *m.UltraEffort)); err != nil {
+					return err
+				}
+			}
 			// the levels it takes first: those it keeps are of them
 			if m.Override != nil {
 				if err := set(setModelEffortOverride(ref, *m.Override)); err != nil {

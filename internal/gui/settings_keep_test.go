@@ -107,6 +107,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	}
 	one, two := 1.0, 2.0
 	was := settings.Settings{
+		ModelCodexUltraEfforts: map[string]string{"codex/gpt-6.2-sol": "max"},
+
 		AgentOrder:           []string{"codex"},
 		AgentsHidden:         []string{"goose"},
 		AgentsShown:          []string{"pi"},

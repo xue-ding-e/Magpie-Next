@@ -11,7 +11,45 @@ import (
 
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
+
+func TestLocalUltraUpdatesExistingDesktopCatalog(t *testing.T) {
+	home, _ := codexHome(t, "", "")
+	dir := filepath.Join(home, ".codex")
+	config := fmt.Sprintf("openai_base_url = %q\nmodel_catalog_json = \"magpie-desktop-models.json\"\n", gateway.URL()+gateway.CodexPath)
+	writeFile(t, filepath.Join(dir, "config.toml"), config)
+	path := filepath.Join(dir, "magpie-desktop-models.json")
+	writeFile(t, path, `{"extra":9007199254740993,"models":[{"slug":"gpt-6.2-sol","supported_reasoning_levels":[{"effort":"max"},{"effort":"xhigh"},{"effort":"ultra"}],"multi_agent_reasoning_effort":"xhigh"},{"slug":"only-in-this-list"}]}`)
+	s := settings.Load()
+	for _, pick := range []string{"max", ""} {
+		s.ModelCodexUltraEfforts = map[string]string{"codex/gpt-6.2-sol": pick}
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := refreshCodexCatalogIn(dir, true); err != nil {
+			t.Fatal(err)
+		}
+		var catalog struct {
+			Extra  json.Number
+			Models []struct {
+				Slug   string
+				Effort string `json:"multi_agent_reasoning_effort"`
+			}
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := pick
+		if pick == "" {
+			want = "xhigh"
+		}
+		if json.Unmarshal(data, &catalog) != nil || catalog.Extra.String() != "9007199254740993" || len(catalog.Models) != 2 || catalog.Models[0].Effort != want || catalog.Models[1].Slug != "only-in-this-list" {
+			t.Fatalf("saved mapping: %s", data)
+		}
+	}
+}
 
 // A desktop magpie started without CODEX_HOME used to refresh ~/.codex
 // alone. A second account's picker kept the old list, even after Sync.

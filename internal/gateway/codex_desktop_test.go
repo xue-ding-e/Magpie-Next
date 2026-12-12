@@ -53,6 +53,55 @@ func codexDeskAsked(t *testing.T) {
 	<-done
 }
 
+// A saved provider preference is reapplied when the backend refreshes its
+// entries. A changed vendor default is available again when the user resets.
+func TestCodexDesktopUltraPreference(t *testing.T) {
+	cindyAstra(t)
+	p, err := provider.Find("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const model = "gpt-6.2-astra"
+	pick := func(level string) error {
+		return provider.SetModelPrefs("codex", map[string]provider.ModelPref{model: {UltraEffort: &level}})
+	}
+	if err := pick("max"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pick("ultra"); err == nil {
+		t.Fatal("recursive Ultra pick accepted")
+	}
+	catalogAt := func(vendor, want string) {
+		t.Helper()
+		body, ok := localCodexList([]any{map[string]any{
+			"slug": model, "supported_reasoning_levels": []map[string]string{{"effort": "low"}, {"effort": "xhigh"}, {"effort": "max"}, {"effort": "ultra"}},
+			"default_reasoning_level": "low", "multi_agent_reasoning_effort": vendor,
+		}}, false)
+		var doc struct{ Models []map[string]any }
+		if !ok || json.Unmarshal(body, &doc) != nil {
+			t.Fatal("no desktop catalog")
+		}
+		for _, m := range doc.Models {
+			if m["slug"] == model {
+				if m["multi_agent_reasoning_effort"] != want || m["default_reasoning_level"] != "low" {
+					t.Errorf("Ultra = %v, default = %v", m["multi_agent_reasoning_effort"], m["default_reasoning_level"])
+				}
+				return
+			}
+		}
+		t.Fatal("missing model")
+	}
+	catalogAt("xhigh", "max")
+	catalogAt("low", "max")
+	if err := pick(""); err != nil {
+		t.Fatal(err)
+	}
+	catalogAt("low", "low")
+}
+
 // The list the Codex app reads from a file beside the ChatGPT sign-in
 // (laddieyao on Discord): the backend's entries as it sent them, its
 // base_instructions untouched, asked for with Codex's own sign-in, and

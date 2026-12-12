@@ -99,9 +99,10 @@ type modelJSON struct {
 	// Tier is the speed the user gave the model, "priority" or "ultrafast"
 	// (provider.SetModelTier); CanFast says it has a fast mode to give,
 	// CanUltra that an account offers the faster one (kdajenks on X)
-	Tier     string `json:"tier,omitempty"`
-	CanFast  bool   `json:"canFast,omitempty"`
-	CanUltra bool   `json:"canUltra,omitempty"`
+	Tier        string `json:"tier,omitempty"`
+	CanFast     bool   `json:"canFast,omitempty"`
+	CanUltra    bool   `json:"canUltra,omitempty"`
+	UltraEffort string `json:"ultraEffort,omitempty"`
 	// Upstream is the provider at OpenRouter the user sends the model to
 	// (provider.SetModelUpstream), "" for OpenRouter's own choice
 	Upstream string `json:"upstream,omitempty"`
@@ -1420,6 +1421,7 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 			j.ListedEfforts, j.Efforts, j.Override = j.Efforts, slices.Clone(levels), true
 		}
 		j.FastOffered, j.Offers = held.ModelFastOffered[ref], provider.FastOfferable(p)
+		j.UltraEffort = held.ModelCodexUltraEfforts[ref]
 		list, listed, free := pricer.Prices(set, m.ID)
 		j.Zero = !m.Free && free
 		if j.Keys, j.KeyCount = keysApart(m.Keys, onKeys, keyAt); j.KeyCount == len(j.Keys) {
@@ -3199,7 +3201,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				}
 			}
 			if len(req.ModelPrefs) > 0 {
-				if err := provider.SetModelPrefs(in.ID, req.ModelPrefs); err != nil {
+				if err := agent.SetModelPrefs(in.ID, req.ModelPrefs); err != nil {
 					fail(rw, err)
 					return
 				}

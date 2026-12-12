@@ -39,6 +39,24 @@ func syncOtherCodexCatalogs() {
 // profiles and files whose contents are unknown are left alone. It reads
 // no secondary home's auth.json or keychain, and never edits config.toml.
 func syncCodexCatalogIn(dir string) error {
+	return refreshCodexCatalogIn(dir, false)
+}
+
+// SetModelPrefs also updates the local catalog immediately when the editor
+// changes Ultra. A short-lived CLI might finish before the backend list arrives.
+func SetModelPrefs(pid string, prefs map[string]provider.ModelPref) error {
+	if err := provider.SetModelPrefs(pid, prefs); err != nil {
+		return err
+	}
+	for _, pref := range prefs {
+		if pref.UltraEffort != nil {
+			return refreshCodexCatalogIn(appdir.CodexHome(), true)
+		}
+	}
+	return nil
+}
+
+func refreshCodexCatalogIn(dir string, ultraOnly bool) error {
 	data, err := edit.Read(filepath.Join(dir, "config.toml"))
 	if err != nil {
 		return err
@@ -107,7 +125,18 @@ func syncCodexCatalogIn(dir string) error {
 		}
 	}
 	var b []byte
-	if name == "magpie-models.json" {
+	if ultraOnly {
+		entries := make([]any, len(models))
+		for i, m := range models {
+			entries[i] = m
+		}
+		codexcat.LocalUltra(entries)
+		raw, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		doc["models"] = raw
+	} else if name == "magpie-models.json" {
 		b = codexcat.CatalogUsed(magpieModels("codex"), cfg.Effort, []string{cfg.Model})
 	} else {
 		// The default home's live backend list belongs to its account.
@@ -133,6 +162,7 @@ func syncCodexCatalogIn(dir string) error {
 		}
 		more := provider.CodexListedBeside(native)
 		all := append(own, codexcat.EntriesAt(more, len(own)+100, cfg.Effort)...)
+		codexcat.LocalUltra(all)
 		if order, ok := provider.CodexOrder(); ok {
 			codexcat.Order(all, order)
 		}
@@ -144,11 +174,13 @@ func syncCodexCatalogIn(dir string) error {
 	}
 	// Keep preserves user-added model fields; merge its models back into
 	// the original envelope so top-level metadata survives as well.
-	var fresh map[string]json.RawMessage
-	if err := json.Unmarshal(codexcat.Keep(cur, b), &fresh); err != nil {
-		return err
+	if !ultraOnly {
+		var fresh map[string]json.RawMessage
+		if err := json.Unmarshal(codexcat.Keep(cur, b), &fresh); err != nil {
+			return err
+		}
+		doc["models"] = fresh["models"]
 	}
-	doc["models"] = fresh["models"]
 	b, err = json.MarshalIndent(doc, "", " ")
 	if err != nil || bytes.Equal(cur, b) {
 		return err

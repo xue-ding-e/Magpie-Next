@@ -41,8 +41,36 @@ window.modelLimitsFill = function (at, m, p, changed) {
     at.append(box);
     const again = () => { if (document.activeElement !== i) i.value = shownOf(); i.placeholder = placeholder(); };
     return { i, own, again, saved: () => saved?.[id] || 0 };
-  }), modelSystemFill(at, m, changed), ...modelSpeedFill(at, m, changed), ...modelUpstreamFill(at, m, p, changed), ...modelListFill(at, m, changed)];
+  }), modelSystemFill(at, m, changed), ...modelSpeedFill(at, m, changed), ...modelUltraFill(at, m, p, changed), ...modelUpstreamFill(at, m, p, changed), ...modelListFill(at, m, changed)];
 };
+
+function modelUltraFill(at, m, p, changed) {
+  if (p.id !== "codex" || (!m.efforts?.includes("ultra") && !m.ultraEffort)) return [];
+  const prefs = draft.modelPrefs ||= {};
+  const own = () => prefs[m.id]?.ultraEffort ?? m.ultraEffort ?? "";
+  const label = t("Codex Ultra effort");
+  const box = el("div", "msame multra-effort"), b = el("button", "sess-pick");
+  b.type = "button";
+  b.setAttribute("aria-label", label);
+  menuOpener(b);
+  const draw = () => b.replaceChildren(el("span", "", t(own() || "Default")), svg(CHEV, 11, 1.6));
+  const stage = (v) => {
+    const x = prefs[m.id] ||= {};
+    if (v === (m.ultraEffort || "")) delete x.ultraEffort; else x.ultraEffort = v;
+    draw();
+    changed();
+  };
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const levels = (m.efforts || []).filter((v) => LIST_LEVELS.includes(v));
+    const opts = [{ v: "", name: "Default" }, ...levels.map((v) => ({ v, name: v }))];
+    openProtoMenu(b, opts, own(), stage, "Codex Ultra effort", "", "left");
+  };
+  draw();
+  box.append(el("span", "", label), b);
+  at.append(box);
+  return [{ i: { onchange: () => stage("") }, own, again: draw, saved: () => m.ultraEffort || 0 }];
+}
 
 // Its upstream at OpenRouter (weir2009 on X): the provider of OpenRouter's
 // every request for it goes to, from the model's own list of them

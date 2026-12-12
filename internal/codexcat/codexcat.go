@@ -216,6 +216,7 @@ func CatalogAt(ms []catalog.Model, effort string) []byte { return CatalogUsed(ms
 // them (FitOwn).
 func CatalogUsed(ms []catalog.Model, effort string, used []string) []byte {
 	entries := entriesAt(ms, 0, effort)
+	LocalUltra(entries)
 	FitOwn(entries, used, OwnIn(ms))
 	out := struct {
 		Models []any `json:"models"`
@@ -362,7 +363,8 @@ type model struct {
 	// the effort Codex's Ultra sends the model, as Codex's own entry
 	// for the same model says it (see agentsEffort); without it Codex
 	// sends max (#1108)
-	AgentsEffort string `json:"multi_agent_reasoning_effort,omitempty"`
+	AgentsEffort  string          `json:"multi_agent_reasoning_effort,omitempty"`
+	OriginalUltra *map[string]any `json:"magpie_original_ultra,omitempty"`
 	// the model Codex's auto-review runs on, settings.CodexAutoReview
 	// (see AutoReview)
 	AutoReview string `json:"auto_review_model_override,omitempty"`

@@ -4,6 +4,7 @@
 // works. {name} slots are filled by t(str, vars).
 const I18N = {
   zh: {
+    "Codex Ultra effort": "Codex Ultra 思考等级",
     "{who} goes first: its selected quota resets in {d}, earliest among the preferred accounts.": "{who} 优先：所选周期的额度将在 {d} 后重置，是优先候选中最早重置的账号。",
     "{who} goes first: its selected quota resets in {d}; current routing chooses among the preferred accounts.": "{who} 优先：所选周期的额度将在 {d} 后重置，按当前负载均衡模式从优先候选中选出。",
     "Before quota resets": "重置前优先使用",
@@ -5992,6 +5993,7 @@ const I18N = {
     "taken out of this agent's model list": "已从这个 Agent 的模型列表中移除",
   },
   "zh-TW": {
+    "Codex Ultra effort": "Codex Ultra 思考等級",
     "{who} goes first: its selected quota resets in {d}, earliest among the preferred accounts.": "{who} 優先：所選週期的額度將在 {d} 後重設，是優先候選中最早重設的帳號。",
     "{who} goes first: its selected quota resets in {d}; current routing chooses among the preferred accounts.": "{who} 優先：所選週期的額度將在 {d} 後重設，按目前負載平衡模式從優先候選中選出。",
     "Before quota resets": "重設前優先使用",
@@ -11964,6 +11966,7 @@ const I18N = {
     "taken out of this agent's model list": "已從這個 Agent 的模型列表中移除",
   },
   ja: {
+    "Codex Ultra effort": "Codex Ultra の推論レベル",
     "{who} goes first: its selected quota resets in {d}, earliest among the preferred accounts.": "{who} を優先：選択した利用枠は {d} 後にリセットされ、優先候補の中で最も早くリセットされます。",
     "{who} goes first: its selected quota resets in {d}; current routing chooses among the preferred accounts.": "{who} を優先：選択した利用枠は {d} 後にリセットされ、現在の負荷分散方式で優先候補から選ばれました。",
     "Before quota resets": "リセット前に優先使用",
@@ -17938,6 +17941,7 @@ const I18N = {
     "taken out of this agent's model list": "このエージェントのモデル一覧から外されています",
   },
   de: {
+    "Codex Ultra effort": "Denkstufe für Codex Ultra",
     "{who} goes first: its selected quota resets in {d}, earliest among the preferred accounts.": "{who} geht vor: Das gewählte Kontingent wird in {d} zurückgesetzt, am frühesten unter den bevorzugten Konten.",
     "{who} goes first: its selected quota resets in {d}; current routing chooses among the preferred accounts.": "{who} geht vor: Das gewählte Kontingent wird in {d} zurückgesetzt. Die aktuelle Lastverteilung wählt unter den bevorzugten Konten.",
     "Before quota resets": "Vor dem Zurücksetzen bevorzugen",
