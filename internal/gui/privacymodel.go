@@ -184,7 +184,7 @@ func turnOn(id, was string) error {
 			if was != id {
 				modelOf(was).Stop()
 			}
-			m.Warm()
+			masking.WarmModel(m)
 		}
 	}
 	if installed {

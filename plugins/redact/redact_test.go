@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/gwmw"
 	"github.com/yetone/magpie/internal/pluginrt"
 	"github.com/yetone/magpie/internal/settings"
@@ -75,6 +76,24 @@ func TestInUse(t *testing.T) {
 	}
 	if n, err := m.InUse(); err != nil || n != 0 {
 		t.Fatalf("nothing asked for: %d %v", n, err)
+	}
+	if _, err := access.Update("add-key", access.Change{Name: "Masked key"}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := access.List()
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("saved keys: %d, %v", len(keys), err)
+	}
+	if _, err := access.Update("redact-key", access.Change{Key: keys[0].ID, Redact: access.RedactOn}); err != nil {
+		t.Fatal(err)
+	}
+	for _, paused := range []bool{true, false} {
+		if err := settings.SetMaskingPaused(paused); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := m.InUse(); err != nil || (n == 0) != paused {
+			t.Fatalf("service paused %v with a forced key: %d %v", paused, n, err)
+		}
 	}
 	if err := os.WriteFile(settings.Path(), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)

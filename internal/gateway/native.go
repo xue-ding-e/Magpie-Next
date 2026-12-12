@@ -120,6 +120,7 @@ func (s *Server) native(w http.ResponseWriter, r *http.Request) {
 func (s *Server) nativeArk(w http.ResponseWriter, r *http.Request, p provider.Provider, call *Call, fail func(int, string)) {
 	start, path := call.Time, r.PathValue("path")
 	var body []byte
+	var hits maskHits
 	if r.Method == http.MethodPost {
 		in, admitted := s.requestBody(w, r, provider.Chat)
 		if !admitted {
@@ -144,7 +145,6 @@ func (s *Server) nativeArk(w http.ResponseWriter, r *http.Request, p provider.Pr
 			return
 		}
 		// as nativeAny's: one the user set to go unmasked goes as written
-		var hits maskHits
 		if !p.SkipsRedaction() {
 			if err := maskStrings(r.Context(), obj, &hits); err != nil { // fails closed
 				fail(maskStatus(err), err.Error())
@@ -158,7 +158,7 @@ func (s *Server) nativeArk(w http.ResponseWriter, r *http.Request, p provider.Pr
 		noteChecked(r, p.SkipsRedaction(), hits)
 		body, _ = json.Marshal(obj)
 	}
-	w, done := restoring(w)
+	w, done := restoring(w, hits.n > 0)
 	defer done()
 	ctx := s.metered(p.Via(r.Context()), p, "")
 	at := arkRoot(p) + "/" + path
@@ -429,7 +429,7 @@ func (s *Server) nativeAny(w http.ResponseWriter, r *http.Request, p provider.Pr
 	}
 	if masked {
 		var done func()
-		w, done = restoring(w)
+		w, done = restoring(w, true)
 		defer done()
 	}
 	ctx := s.metered(p.Via(r.Context()), p, "")

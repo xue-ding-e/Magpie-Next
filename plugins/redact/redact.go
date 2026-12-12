@@ -43,6 +43,9 @@ func InUse() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if st.MaskingPaused {
+		return 0, nil
+	}
 	if masking.Wanted(st) {
 		return 1, nil
 	}

@@ -305,6 +305,7 @@ func (s *Server) searchMCPRun(r *http.Request, query string, count *int, scope *
 		ctx = withSearchCount(ctx, *count)
 	}
 	ctx = withScope(ctx, scope)
+	restore := replyMasker(false)
 	said, _, err := s.webSearch(ctx, query)
 	if err != nil {
 		if r.Context().Err() == nil {
@@ -318,7 +319,10 @@ func (s *Server) searchMCPRun(r *http.Request, query string, count *int, scope *
 	}
 	// what was masked on the way out (maskedQuery, or the searcher's
 	// request) is the agent's own: it gets it back
-	return restored(said, false), nil
+	if restore != nil {
+		said = restore.Restore(said, false)
+	}
+	return said, nil
 }
 
 // readMCPBody reads a request body of at most limit bytes, answering 413

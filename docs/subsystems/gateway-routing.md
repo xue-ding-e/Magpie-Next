@@ -1582,7 +1582,10 @@ issuer's (`Identity.Routing`). Tests: `TestKeyGroupRouting`,
 A key's `Redact` (y0ngb1n on X; `access.Key`, set by the `redact-key` action,
 the key row's masking badge or `magpie gateway-key redact <id>
 follow|on|off`; stored as "", "on" or "off") decides whether Settings ›
-Privacy's masking applies to its requests. Unset follows the settings, as a
+Privacy's masking applies to its requests while the
+[masking service](gui-shell.md) is on. Pausing it takes precedence over every
+key policy and skips the local dictionary, model, blocking and alternate model
+for masked requests. Resuming restores the saved policies. Unset follows the settings, as a
 request with no key (this computer's own) always does. Off sends the key's
 requests as written, for a device the user trusts; on masks them where the
 settings mask nothing too, with the default rules for secrets and personal
@@ -4132,7 +4135,8 @@ longer on (`realtimeKeyCheck`). Frames go both ways as they came; a
 client's text frame is masked as the settings say (failing closed: the
 session ends with a policy-violation close), the vendor's get the values
 back, and audio frames (`input_audio_buffer.append`, `*audio.delta`) are
-neither (`TestRealtimeMasked`). Each `response.done` with `usage` is a row
+neither (`TestRealtimeMasked`). A change to the masking service switch also
+applies to subsequent text frames on an open socket. Each `response.done` with `usage` is a row
 in the usage ledger, operation `realtime`, its cached input as
 `CacheRead`; the session is one call on the Routing page with the sum.
 Either side's close is given to the other with its code and reason. When

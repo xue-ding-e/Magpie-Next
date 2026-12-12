@@ -23,29 +23,25 @@ import (
 
 // maskingFor is the masker for a request whose caller is ctx's, and the
 // ctx to mask on. A key's own setting (access.Key.Redact, y0ngb1n on X)
-// holds where Settings › Privacy says otherwise: off sends the key's
+// holds while the masking service is running: off sends the key's
 // requests as they are, on masks them with the settings' own rules, or the
 // default ones (masking.WithForced) where the settings mask nothing. A
 // request with no key follows the settings. Every place that masks what
 // goes to a vendor asks here. Fail closed: a forced pass needs a masker
 // that reads ctx, and one that doesn't is an error.
 func maskingFor(ctx context.Context) (context.Context, gwmw.Masker, error) {
-	switch access.Caller(ctx).Redact {
-	case access.RedactOff:
-		return ctx, nil, nil
-	case access.RedactOn:
-		if !redactionWanted() {
-			m, err := gwmw.Masking(true)
-			if err != nil {
-				return ctx, nil, err
-			}
-			if _, ok := m.(gwmw.ContextTeller); !ok {
-				return ctx, nil, gwmw.ErrUnmasked
-			}
-			return scopedRequestMasker(masking.WithForced(ctx), m, nil)
+	return maskingForSettings(ctx, settings.Shared())
+}
+
+func maskingForSettings(ctx context.Context, st settings.Settings) (context.Context, gwmw.Masker, error) {
+	wanted, forced := requestMasking(ctx, st)
+	m, err := gwmw.Masking(wanted)
+	if forced && err == nil {
+		if _, ok := m.(gwmw.ContextTeller); !ok {
+			return ctx, nil, gwmw.ErrUnmasked
 		}
+		ctx = masking.WithForced(ctx)
 	}
-	m, err := gwmw.Masking(redactionWanted())
 	return scopedRequestMasker(ctx, m, err)
 }
 
@@ -270,19 +266,20 @@ func maskStatus(err error) int {
 	return http.StatusServiceUnavailable
 }
 
-// restored is s with what a masker masked before put back; s when none
-// serves.
-func restored(s string, escaped bool) string {
-	if m, ok := gwmw.Served(); ok {
-		return m.Restore(s, escaped)
+// replyMasker restores values from this or an earlier turn. A request that
+// already masked values finishes restoring them even if the service is paused.
+func replyMasker(masked bool) gwmw.Masker {
+	if !masked && settings.Shared().MaskingPaused {
+		return nil
 	}
-	return s
+	m, _ := gwmw.Served()
+	return m
 }
 
 // restoring wraps w so values masked before come back, when a masker
 // serves.
-func restoring(w http.ResponseWriter) (http.ResponseWriter, func()) {
-	if m, ok := gwmw.Served(); ok {
+func restoring(w http.ResponseWriter, masked bool) (http.ResponseWriter, func()) {
+	if m := replyMasker(masked); m != nil {
 		return m.Writer(w)
 	}
 	return w, func() {}
@@ -391,20 +388,29 @@ func ownMaskedAs(ctx context.Context) string {
 	return Version + "/" + fp
 }
 
-// redactionWanted: the settings ask for something to be masked. The
-// masking itself is served by the redact plugin (plugins/redact); this is
-// the core's own reading, so a request isn't sent unmasked when the plugin
-// isn't there to mask it.
+// redactionWantedFor also gates native bodies and masking statistics.
 func redactionWantedFor(ctx context.Context) bool {
-	switch access.Caller(ctx).Redact {
-	case access.RedactOff:
-		return false
-	case access.RedactOn:
-		return true
-	}
-	return redactionWanted()
+	wanted, _ := requestMasking(ctx, settings.Shared())
+	return wanted
 }
 
+// requestMasking applies the service switch before the calling key's policy.
+// A forced pass uses the default rules when the key would otherwise mask nothing.
+func requestMasking(ctx context.Context, st settings.Settings) (wanted, forced bool) {
+	if st.MaskingPaused {
+		return false, false
+	}
+	switch access.Caller(ctx).Redact {
+	case access.RedactOff:
+		return false, false
+	case access.RedactOn:
+		return true, !masking.Wanted(st)
+	}
+	return masking.Wanted(st), false
+}
+
+// The core checks the settings independently of the plugin, so a missing
+// masker cannot send a request that the settings require it to mask.
 func redactionWanted() bool {
 	return masking.Wanted(settings.Shared())
 }

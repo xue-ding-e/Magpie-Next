@@ -2,6 +2,7 @@ package gui
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -138,6 +139,22 @@ func (s *maskSearcher) takes(v maskrec.Value) bool {
 //     on (yew_fence on Discord). The masker is asked for the value, so
 //     only one it masked is added; 404 once it no longer knows it.
 func maskingRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/masking/service", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct{ On *bool }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		if in.On == nil {
+			fail(rw, errors.New("on must be true or false"))
+			return
+		}
+		if err := settings.SetMaskingPaused(!*in.On); err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, settingsState())
+	})
 	// Settings › Privacy's Import of every masking setting (masking.Set),
 	// as another magpie's Copy wrote it: in place of this one's, the rest
 	// of the settings kept, all of it or none (eachg0 on X)

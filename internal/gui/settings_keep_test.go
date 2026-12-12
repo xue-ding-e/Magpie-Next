@@ -279,6 +279,9 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	if err := settings.Save(was); err != nil {
 		t.Fatal(err)
 	}
+	if err := settings.SetMaskingPaused(true); err != nil {
+		t.Fatal(err)
+	}
 	if err := settings.SetGatewayConversations(true); err != nil {
 		t.Fatal(err)
 	}

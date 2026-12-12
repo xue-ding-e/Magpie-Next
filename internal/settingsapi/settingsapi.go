@@ -370,6 +370,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.ClaudeRunsMost = cur.ClaudeRunsMost             // magpie claude-code runs, or settings.json (#2956)
 	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
 	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
+	in.MaskingPaused = cur.MaskingPaused               // the masking service switch, set on its own
 	in.RedactModel = cur.RedactModel                   // set on its own (privacy-model)
 	in.RedactModelName = cur.RedactModelName           // set on its own (privacy-model)
 	in.RedactModelScore = cur.RedactModelScore         // set on its own (privacy-model)

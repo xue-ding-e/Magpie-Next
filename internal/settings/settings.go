@@ -281,7 +281,10 @@ type Settings struct {
 	// default downloaded AstrLink Guard: a user who had a model on disk
 	// with RedactModel off before then had turned it off, and this one
 	// hasn't.
-	Redact           bool               `json:"redact,omitempty"`
+	Redact bool `json:"redact,omitempty"`
+	// MaskingPaused stops request masking on this computer, including for keys
+	// that require it. Only the service switch changes it. Older profiles omit it.
+	MaskingPaused    bool               `json:"maskingPaused,omitempty"`
 	RedactModelScore map[string]float64 `json:"redactModelScore,omitempty"`
 	RedactShape      bool               `json:"redactShape,omitempty"`
 	RedactModel      bool               `json:"redactModel,omitempty"`
@@ -2148,6 +2151,7 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.SessionTerminal = cur.SessionTerminal
 	s.CodexOpen = cur.CodexOpen
 	s.PanelShortcut = cur.PanelShortcut
+	s.MaskingPaused = cur.MaskingPaused
 	s.RedactModel, s.RedactModelName, s.RedactModelScore = cur.RedactModel, cur.RedactModelName, cur.RedactModelScore
 	s.RedactModelOff, s.RedactModelAuto = cur.RedactModelOff, cur.RedactModelAuto
 	s.RedactModelDir = cur.RedactModelDir // a folder of this computer's
@@ -2639,7 +2643,7 @@ func SetSessionReads(edit func(*SessionReads) *SessionReads) error {
 		cur = c
 	}
 	s.SessionReads = edit(cur)
-	return saveOwn(s, false, true)
+	return saveOwn(s, writeSessionReads)
 }
 
 // SetGatewayConversations changes local recording consent without overwriting
@@ -2950,12 +2954,36 @@ func Edit(edit func(*Settings) error) error {
 	return save(s, false)
 }
 
-// save is called under fileMu. Only the consent setter may replace recording.
-func save(s Settings, recording bool) error { return saveOwn(s, recording, false) }
+// SetMaskingPaused updates the service switch under the settings file lock.
+func SetMaskingPaused(paused bool) error {
+	defer lockFile()()
+	s, err := loadChecked()
+	if err != nil {
+		return err
+	}
+	s.MaskingPaused = paused
+	return saveOwn(s, writeMaskingService)
+}
 
-// saveOwn is save; reads says s's SessionReads is the one to write, where
-// any other save keeps the file's.
-func saveOwn(s Settings, recording, reads bool) error {
+type settingsWrite int
+
+const (
+	writeSettings settingsWrite = iota
+	writeRecording
+	writeSessionReads
+	writeMaskingService
+)
+
+// save is called under fileMu. Only the consent setter may replace recording.
+func save(s Settings, recording bool) error {
+	if recording {
+		return saveOwn(s, writeRecording)
+	}
+	return saveOwn(s, writeSettings)
+}
+
+// saveOwn keeps independently saved choices from disk during an unrelated write.
+func saveOwn(s Settings, writingField settingsWrite) error {
 	defer filememo.Forget() // read again, where a request holds it
 	// what is written is settled: a Settings read from an older file was
 	// settled as it was read, and one made without reading has its Dock
@@ -3294,12 +3322,10 @@ func saveOwn(s Settings, recording, reads bool) error {
 	}
 	// Load may have returned defaults or only part of an unreadable file.
 	// Do not replace it, including its permissions, with those values.
-	consent := false
-	var storedReads *SessionReads
+	var stored Settings
 	if b, err := steady.ReadFile(Path()); err == nil {
 		b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 		if len(bytes.TrimSpace(b)) != 0 {
-			var stored Settings
 			if err := json.Unmarshal(b, &stored); err != nil {
 				// a file a crash left all zero (#1505) is saved over once it
 				// is kept aside, when Load had its last good generation
@@ -3310,17 +3336,18 @@ func saveOwn(s Settings, recording, reads bool) error {
 				stored = Settings{}
 				_ = json.Unmarshal(bytes.TrimPrefix(bak, []byte("\xef\xbb\xbf")), &stored)
 			}
-			consent = stored.GatewayConversations
-			storedReads = stored.SessionReads
 		}
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("could not read settings at %s: %w", Path(), err)
 	}
-	if !recording {
-		s.GatewayConversations = consent
+	if writingField != writeRecording {
+		s.GatewayConversations = stored.GatewayConversations
 	}
-	if !reads {
-		s.SessionReads = storedReads
+	if writingField != writeSessionReads {
+		s.SessionReads = stored.SessionReads
+	}
+	if writingField != writeMaskingService {
+		s.MaskingPaused = stored.MaskingPaused
 	}
 	// the file there now is kept first, before anything below can make
 	// one: as the last good generation, or aside when it doesn't read

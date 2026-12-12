@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/access"
+	"github.com/yetone/magpie/internal/localdictionary"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -59,6 +60,18 @@ func TestKeyRedactSetting(t *testing.T) {
 		t.Errorf("an off key's request told the remote it was masked: %s", got)
 	}
 
+	// The service switch takes precedence even over a key explicitly set on.
+	for _, paused := range []bool{true, false} {
+		if err := settings.SetMaskingPaused(paused); err != nil {
+			t.Fatal(err)
+		}
+		for i, secret := range secrets {
+			if got := send(secret, "fake/m1"); strings.Contains(got, "acmecorp") != (paused || i == 0) {
+				t.Fatalf("service paused %v, key %d: vendor received %s", paused, i, got)
+			}
+		}
+	}
+
 	// the settings mask nothing: off and follow send as written, on masks
 	// secrets and personal data by the defaults
 	if err := settings.Save(settings.Settings{LAN: true}); err != nil {
@@ -82,6 +95,35 @@ func TestKeyRedactSetting(t *testing.T) {
 		got, _ := seen()
 		if strings.Contains(got, "jo@quill.dev") == c.masked {
 			t.Errorf("settings off, key %s: the vendor was sent %s", c.name, got)
+		}
+	}
+}
+
+func TestMaskingServicePausesLocalDictionary(t *testing.T) {
+	fresh(t)
+	const term = "SYNTHETIC_PRIVATE_PROJECT"
+	if _, err := localdictionary.Update("new", "replace", "text", term); err != nil {
+		t.Fatal(err)
+	}
+	vendor := &echoing{}
+	serveOn(t, "pa", "ka", []string{"m"}, vendor)
+	server := New()
+	body := `{"model":"pa/m","messages":[{"role":"user","content":"` + term + `"}]}`
+	for _, paused := range []bool{false, true, false} {
+		if err := settings.SetMaskingPaused(paused); err != nil {
+			t.Fatal(err)
+		}
+		code, reply := postAs(t, server, "", body)
+		if code != http.StatusOK || !strings.Contains(reply, term) || strings.Contains(vendor.last(), term) != paused {
+			t.Fatalf("service paused %v: HTTP %d, vendor received %s", paused, code, vendor.last())
+		}
+		ctx := access.WithIdentity(context.Background(), access.Identity{KeyID: "k", Redact: access.RedactOn})
+		q, err := maskedQuery(ctx, term, nil)
+		if err != nil || (q == term) != paused || redactionWantedFor(ctx) == paused {
+			t.Fatalf("service paused %v: forced search %q, %v", paused, q, err)
+		}
+		if (ownMaskedAs(context.Background()) == "") != paused {
+			t.Fatalf("incorrect remote masking fingerprint while paused=%v", paused)
 		}
 	}
 }

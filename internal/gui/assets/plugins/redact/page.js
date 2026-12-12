@@ -68,11 +68,11 @@ function maskLoad(force) {
   return p;
 }
 const maskSettings = () => prefs || state?.settings || {};
-// on as the masker is (masking.Wanted): your own words mask with neither
-// switch on
-const maskOn = () => { const s = maskSettings(); return !!(s.redact || s.redactPersonal || s.redactWords?.length); };
+// The full settings' fingerprint also covers masking by the local dictionary alone.
+const maskOn = (s) => !s.maskingPaused && !!(s.maskingPrint || s.redact || s.redactPersonal || s.redactWords?.length);
 
 function maskPageOpen() {
+  loadSettings().then(drawMaskCard, statusTErr);
   if (!providers && !maskProvAsked) {
     maskProvAsked = true;
     api("providers").then((r) => { maskProv = r; maskDrawn = ""; maskDrawAll(); }).catch(() => { maskProvAsked = false; });
@@ -113,8 +113,9 @@ function drawMaskCard() {
   const box = $("#maskCard");
   if (!box) return;
   // until the window's state is read, agents would show as their ids
-  const on = maskOn(), sum = maskSumDays === maskDays && load.done ? maskSum : null;
-  const key = JSON.stringify([document.documentElement.lang, maskDays, on, !!maskSettings().redactWords?.length, sum, state?.agents?.length, (providers || maskProv)?.providers?.length]);
+  const s = maskSettings(), on = maskOn(s), paused = !!s.maskingPaused;
+  const sum = maskSumDays === maskDays && load.done ? maskSum : null;
+  const key = JSON.stringify([document.documentElement.lang, maskDays, on, paused, s.redact, s.redactPersonal, sum, state?.agents?.length, (providers || maskProv)?.providers?.length]);
   if (key === maskDrawn && box.firstChild) return;
   maskDrawn = key;
   // it moves when it first has numbers to say, and for other days: not
@@ -124,27 +125,16 @@ function drawMaskCard() {
   maskTipOff();
   box.replaceChildren();
   box.classList.remove("off");
-  if (sum && !sum.requests && !on) return maskOffCard(box);
+  if (sum && !sum.requests && !on) return maskOffCard(box, paused);
 
   const head = el("div", "msk-head"), words = el("div", "msk-title");
   words.append(el("h2", "", t("Kept from vendors")),
-    el("span", "msk-sub", on ? t("Masked on this computer before each request left it, and put back in each answer") : t("Masking is off: requests go to vendors as they are")));
+    el("span", "msk-sub", on ? t("Masked on this computer before each request left it, and put back in each answer") : paused ? t("Masking is off: requests go to vendors as they are") : t("Nothing is masked yet")));
   head.append(words, el("span", "grow"));
-  if (!on) {
-    const b = el("button", "text", t("Turn on masking"));
-    b.type = "button";
-    b.onclick = maskTurnOn;
-    head.append(b);
-  } else {
-    // back to its settings (netube99 on X), unless Turn off goes there
-    if (!maskSettings().redactWords?.length) {
-      const set = el("button", "link", t("Settings") + " › " + $("#setTab-privacy").textContent);
-      set.type = "button";
-      set.onclick = (e) => openSettingsAt(e, "privacy", "#redactList .row");
-      head.append(set);
-    }
-    head.append(maskOffButton());
-  }
+  const set = el("button", "link", t("Settings") + " › " + $("#setTab-privacy").textContent);
+  set.type = "button";
+  set.onclick = (e) => openSettingsAt(e, "privacy", "#maskServiceRow");
+  head.append(set, maskServiceButton(paused));
   if (sum?.requests || maskDays === 30) head.append(segs([["7", t("7 days")], ["30", t("30 days")]], String(maskDays), (v) => {
     maskDays = +v;
     try { localStorage.setItem("magpie.maskDays", v); } catch {}
@@ -174,27 +164,39 @@ function drawMaskCard() {
   maskStrip(days, sum.days, move);
   if (move && sum.n) maskCountUp(num, sum.n);
   if (sum.agents.length && sum.providers.length) band.append(maskFlow(sum, move));
-  else band.append(maskNone());
+  else if (on) band.append(maskNone());
   if (sum.checked?.length) box.append(maskChecked(sum));
   if (move) for (const [i, n] of [...band.children].entries()) n.animate([{ opacity: 0, transform: "translateY(6px)", filter: "blur(6px)" }, {}], { duration: 900, delay: i * 120, easing: "cubic-bezier(.2, .7, .1, 1)", fill: "backwards" });
 }
 
 // masking off and nothing ever masked: what it would do, and the switch
-function maskOffCard(box) {
+function maskOffCard(box, paused) {
   box.classList.add("off");
   const s = svg(SHIELD, 40, .9);
   s.classList.add("msk-off-ic");
-  const b = el("button", "text primary", t("Turn on masking"));
-  b.type = "button";
-  b.onclick = maskTurnOn;
+  const service = maskServiceButton(paused);
+  const action = paused ? service : el("button", "text", t("Mask secrets"));
+  action.type = "button";
+  action.classList.add("primary");
+  if (!paused) action.onclick = async () => {
+    action.disabled = true;
+    try {
+      if (!prefs) await loadSettings();
+      await savePrefs({ ...prefsKeep(prefs), redact: true });
+      drawMaskCard();
+    } catch (e) { statusTErr(e); }
+    finally { action.disabled = false; }
+  };
   const also = el("span", "msk-also");
   const link = el("button", "text", t("Settings › Privacy"));
   link.type = "button";
   link.onclick = (e) => openSettingsAt(e, "privacy");
   also.append(el("span", "", t("You can also change it in")), link);
-  box.append(s, el("h2", "", t("Requests go to vendors as they are")),
-    el("p", "", t("Turned on, keys, passwords and tokens become placeholders before they leave this computer, and are put back in each answer. Emails and phone numbers too once Mask personal data is on. What each request had masked shows here.")),
-    b, also);
+  box.append(s, el("h2", "", paused ? t("Requests go to vendors as they are") : t("Nothing is masked yet")),
+    el("p", "", paused ? t("Turn masking back on to use your saved settings.") : t("Turned on, keys, passwords and tokens become placeholders before they leave this computer, and are put back in each answer. Emails and phone numbers too once Mask personal data is on. What each request had masked shows here.")),
+    action);
+  if (!paused) box.append(service);
+  box.append(also);
 }
 // maskNone: what the card says while nothing was masked. With secrets
 // alone on, an agent's everyday requests carry nothing to mask (an email
@@ -244,46 +246,13 @@ function maskChecked(sum) {
   }
   return row;
 }
-// the way off, beside the way on (ZekeXiao on X: "脱敏好像只有一个打开
-// 开关，不能关？"). Both switches go off at once. Your own words mask with neither
-// on, and only Settings › Privacy can take them out, so with words the
-// button opens it there, and says so, rather than leave the page
-// saying off while words still mask
-function maskOffButton() {
-  const words = maskSettings().redactWords?.length;
-  const b = el("button", "text", t(words ? "Turn off in Settings" : "Turn off masking"));
+// The same service switch as Settings › Privacy, also for a words-only profile.
+function maskServiceButton(paused) {
+  const b = el("button", "text mask-service-switch", paused ? t("Turn on masking") : t("Turn off masking"));
   b.type = "button";
-  if (words) {
-    b.title = t("Your own masked words still mask until you take them out, in Settings › Privacy");
-    b.onclick = (e) => openSettingsAt(e, "privacy");
-    return b;
-  }
-  b.onclick = () => {
-    b.disabled = true;
-    (prefs ? Promise.resolve() : loadSettings())
-      .then(() => {
-        // turned on again from this page, it comes back as it was
-        maskWasPersonal = !!prefs.redactPersonal;
-        return savePrefs({ ...prefsKeep(prefs), redact: false, redactPersonal: false });
-      })
-      .then(() => { maskDrawn = ""; drawMaskCard(); })
-      .finally(() => { b.disabled = false; });
-  };
+  b.disabled = maskServiceSaving;
+  b.onclick = () => setMaskService(paused);
   return b;
-}
-let maskWasPersonal = false;
-function maskTurnOn(e) {
-  const b = e.currentTarget;
-  b.disabled = true;
-  (prefs ? Promise.resolve() : loadSettings())
-    .then(() => {
-      const back = maskWasPersonal;
-      maskWasPersonal = false;
-      if (back) window.hideAccounts?.set(true, true);
-      return savePrefs({ ...prefsKeep(prefs), redact: true, ...(back ? { redactPersonal: true } : {}) });
-    })
-    .then(() => { maskDrawn = ""; drawMaskCard(); })
-    .finally(() => { b.disabled = false; });
 }
 
 function maskCountUp(node, n) {

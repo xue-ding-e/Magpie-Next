@@ -336,21 +336,29 @@ func TestRealtimeMasked(t *testing.T) {
 	if err := settings.Save(settings.Settings{Redact: true}); err != nil {
 		t.Fatal(err)
 	}
+	if err := settings.SetMaskingPaused(true); err != nil {
+		t.Fatal(err)
+	}
 	c, resp, err := rtDial(t, ts, "/v1/realtime?model=plan/qwen-audio-3.0-realtime-plus", nil)
 	if err != nil {
 		t.Fatalf("%v %v", err, resp)
 	}
 	secret := "sk-ant-api03-" + strings.Repeat("Ab3x", 20)
-	rtSend(t, c, websocket.MessageText, `{"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":"key `+secret+`"}]}}`)
-	_, b := rtRead(t, c)
-	if !strings.Contains(b, secret) {
-		t.Errorf("the echo didn't get the value back: %s", b)
-	}
-	u.mu.Lock()
-	sent := u.frames[0]
-	u.mu.Unlock()
-	if strings.Contains(sent, secret) || !strings.Contains(sent, "key ") {
-		t.Fatalf("the vendor was sent %s", sent)
+	for _, paused := range []bool{true, false, true, false} {
+		if err := settings.SetMaskingPaused(paused); err != nil {
+			t.Fatal(err)
+		}
+		rtSend(t, c, websocket.MessageText, `{"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":"key `+secret+`"}]}}`)
+		_, b := rtRead(t, c)
+		if !strings.Contains(b, secret) {
+			t.Errorf("the echo didn't get the value back: %s", b)
+		}
+		u.mu.Lock()
+		sent := u.frames[len(u.frames)-1]
+		u.mu.Unlock()
+		if strings.Contains(sent, secret) != paused || !strings.Contains(sent, "key ") {
+			t.Fatalf("service paused %v, vendor received %s", paused, sent)
+		}
 	}
 	c.Close(websocket.StatusNormalClosure, "")
 	rtClosed(t, u)

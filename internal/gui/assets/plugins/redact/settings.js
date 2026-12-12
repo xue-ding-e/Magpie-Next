@@ -475,6 +475,38 @@ function maskSetRow(s, sel) {
     try { area.setSelectionRange(...sel); } catch {}
   }
 }
+// The service switch is local to this magpie. Save only that choice so a
+// second window's edits to the masking profile are kept.
+let maskServiceSaving = false;
+async function setMaskService(on) {
+  if (maskServiceSaving) return;
+  maskServiceSaving = true;
+  for (const b of document.querySelectorAll("#maskServiceRow button, #maskCard .mask-service-switch")) b.disabled = true;
+  try {
+    prefs = state.settings = await writingPrefs(api("masking/service", { on }));
+    status(t("Saved"), "ok", 1500);
+  } catch (e) { statusTErr(e); }
+  finally {
+    maskServiceSaving = false;
+    renderSettings();
+    maskDrawn = "";
+    drawMaskCard();
+  }
+}
+
+function renderMaskService(s, find, rowIn) {
+  const list = $("#maskServiceList");
+  list.replaceChildren();
+  const service = segsOO(!s.maskingPaused, setMaskService);
+  for (const b of service.querySelectorAll("button")) b.disabled = maskServiceSaving;
+  rowIn(list, t("Masking service"), t("Turning this off skips masking even for keys that require it. Turn it back on to use your saved settings."), service).id = "maskServiceRow";
+  const active = !s.maskingPaused && (s.redact || s.redactPersonal);
+  const why = s.maskingPaused ? t("Masking service is off") : t("Turn on Mask secrets or Mask personal data first");
+  privacyModelRow(find, active ? "" : why);
+  const always = el("span", "static-pill" + (active ? " on" : ""), active ? t("Always on") : t("Off"));
+  rowIn(find, t("Rules"), active ? t("Keys, tokens, emails and numbers whose checksum adds up: patterns that are certain, checked on every request") : why, always).id = "maskRulesRow";
+}
+
 {
   const draw = renderRedact;
   renderRedact = function (s, keep) {
@@ -519,7 +551,7 @@ function maskSetRow(s, sel) {
     }
     wordFocusBack(f);
     ruleBulk(s, rsel);
-    if (s.redact || s.redactPersonal || (s.redactWords || []).length) redactRouteRow(s);
+    if (s.redact || s.redactPersonal || s.redactWords?.length || s.maskingPrint || s.redactRouteTo) redactRouteRow(s);
     unmaskedRow(s);
     maskSetRow(s, ssel);
   };
@@ -531,7 +563,10 @@ function maskSetRow(s, sel) {
 featWho.redact = (line, f) => {
   if (!f.on) return;
   // Settings' own read: /api/state's has no masking fields
-  const say = () => { const s = prefs; if (s && !(s.redact || s.redactPersonal || s.redactWords?.length)) line.prepend(el("span", "warn", t("Nothing is masked yet")), line.childNodes.length ? " · " : ""); };
+  const say = () => {
+    const s = prefs;
+    if (s && !maskOn(s)) line.prepend(el("span", "warn", s.maskingPaused ? t("Masking service is off") : t("Nothing is masked yet")), line.childNodes.length ? " · " : "");
+  };
   if (prefs) say(); else loadSettings().then(say, () => {});
 };
 

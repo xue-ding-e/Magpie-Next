@@ -18,6 +18,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openPage } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const KEY = "{{API_KEY_aaaa1111}}", NAME = "{{PERSON_bbbb2222}}", MAIL = "{{EMAIL_cccc3333}}", PK = "{{PRIVATE_KEY_dddd4444}}";
@@ -80,6 +81,11 @@ function serve(lang, sum, asked, opts = {}) {
     if (url.pathname === "/api/state") return json({ agents: [{ id: "claude", name: "Claude Code", icon: "claudecode-color", fields: [] }, { id: "codex", name: "Codex", icon: "codex-color", fields: [] }, { id: "pi", name: "Pi", fields: [] }], profiles: [], settings });
     if (url.pathname === "/api/settings") {
       if (req.method() === "POST") { asked.push("settings " + req.postData()); Object.assign(settings, JSON.parse(req.postData())); }
+      return json(settings);
+    }
+    if (url.pathname === "/api/masking/service") {
+      asked.push("service " + req.postData());
+      settings.maskingPaused = !req.postDataJSON().on;
       return json(settings);
     }
     if (url.pathname === "/api/settings/redact-actions") {
@@ -359,7 +365,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, []);
       });
     }
-    test(`${engine} ${lang}: masking off and nothing masked, the card offers to turn it on`, async (t) => {
+    test(`${engine} ${lang}: with no rules the card offers to mask secrets`, async (t) => {
       const empty = (d) => ({ ...summary(d), requests: 0, n: 0, distinct: 0, blocked: 0, kinds: [], agents: [], providers: [], values: [], by: {} });
       const { browser, page, errors, asked } = await open(engine, lang, 640, empty, null, { off: true, none: true });
       t.after(() => browser.close());
@@ -371,6 +377,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
       assert.deepEqual(await wide(page), { page: false, over: [] });
       await shot(page, `${engine}-${lang}-off`);
+      await page.locator("#maskCard .mask-service-switch").click();
+      await page.locator("#maskCard .mask-service-switch.primary").click();
+      await page.locator("#maskCard.off .primary:not(.mask-service-switch)").waitFor();
+      assert(!asked.some((x) => x.startsWith("settings ")), "resuming an empty profile must keep it empty");
       await page.locator("#maskCard .primary").click();
       await until(() => asked.some((x) => x.startsWith("settings")));
       assert.equal(JSON.parse(asked.find((x) => x.startsWith("settings")).slice(9)).redact, true);
@@ -402,27 +412,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator("#view-settings").waitFor({ state: "visible" });
       assert.deepEqual(errors, []);
     });
-    test(`${engine} ${lang}: your own words alone are masking on`, async (t) => {
+    test(`${engine} ${lang}: a words-only profile resumes from Privacy after a reload`, async (t) => {
       const empty = (d) => ({ ...summary(d), requests: 0, n: 0, distinct: 0, blocked: 0, kinds: [], agents: [], providers: [], values: [], by: {} });
-      const { browser, page, errors, asked } = await open(engine, lang, 640, empty, null, { off: true, none: true, settings: { redactWords: ["Nightjar"] } });
+      const { browser, page, errors, asked } = await open(engine, lang, 640, empty, null, { off: true, none: true, settings: { redactWords: ["Nightjar"], redactWordsWhole: true } });
       t.after(() => browser.close());
       await page.locator("#maskCard .msk-head").waitFor();
       assert.equal(await page.locator("#maskCard.off").count(), 0, "words alone mask, the card says off");
-      // the way off is Settings › Privacy, where the words are: a click
-      // here that turned the switches off would leave words masking
-      const off = page.locator("#maskCard .msk-head button");
-      assert.equal(await off.count(), 1, "one way off, no Turn on masking while words mask");
-      if (lang === "en") assert.equal(await off.innerText(), "Turn off in Settings");
-      else assert(!(await off.innerText()).includes("Turn"), "Turn off in Settings left in English");
       assert(!(await page.locator("#maskCard .msk-flow-none").innerText()).includes("Only keys"), "words alone: not the secrets-only line");
-      await off.click();
-      await page.locator("#view-settings").waitFor({ state: "visible" });
-      assert(!asked.some((x) => x.startsWith("settings")), "opening Settings saves nothing");
+      await page.locator("#maskCard .mask-service-switch").click();
+      await page.locator("#maskCard.off .mask-service-switch.primary").waitFor();
+      await page.reload();
+      await page.locator("#maskCard.off .msk-also button").click();
+      const service = page.locator("#maskServiceRow");
+      await service.locator('[data-seg="off"][aria-pressed="true"]').waitFor();
+      if (lang !== "en") assert(!(await service.innerText()).includes("Masking service"));
+      await page.locator('#redactWordsWholeRow [data-seg="on"][aria-pressed="true"]').waitFor();
+      await service.locator('[data-seg="on"]').click();
+      await service.locator('[data-seg="on"][aria-pressed="true"]:enabled').waitFor();
+      await openPage(page, "masking");
+      await page.locator("#maskCard .msk-flow-none").waitFor();
+      assert.deepEqual(asked.filter((x) => /^(settings|service) /.test(x)), ['service {"on":false}', 'service {"on":true}']);
       assert.deepEqual(errors, []);
     });
-    // masking on, the page turns it off as it turns it on (ZekeXiao on X:
-    // "脱敏好像只有一个打开开关，不能关？"): both switches go off, the page
-    // then says off, and Turn on masking brings back what was on
+    // Both buttons write only the service switch, including when history is visible.
     for (const width of [1100, 640]) {
       test(`${engine} ${lang} ${width}px: masking on, the page turns it off and on again`, async (t) => {
         const { browser, page, errors, asked } = await open(engine, lang, width, summary);
@@ -437,10 +449,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await shot(page, `${engine}-${lang}-${width}-on-off`);
         const offText = await off.innerText();
         await stillClick(page, off);
-        await until(() => asked.some((x) => x.startsWith("settings")));
-        const sent = JSON.parse(asked.find((x) => x.startsWith("settings")).slice(9));
-        assert.equal(sent.redact, false);
-        assert.equal(sent.redactPersonal, false);
+        await until(() => asked.includes('service {"on":false}'));
         // what the page says after is true: off, and the way back on
         const on = head.locator("button.text");
         await page.waitForFunction((was) => { const b = document.querySelector("#maskCard .msk-head button.text"); return b && !b.disabled && b.textContent !== was; }, offText);
@@ -451,10 +460,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(await wide(page), { page: false, over: [] });
         asked.length = 0;
         await stillClick(page, on);
-        await until(() => asked.some((x) => x.startsWith("settings")));
-        const back = JSON.parse(asked.find((x) => x.startsWith("settings")).slice(9));
-        assert.equal(back.redact, true);
-        assert.equal(back.redactPersonal, true, "personal data comes back on as it was");
+        await until(() => asked.includes('service {"on":true}'));
+        assert(!asked.some((x) => x.startsWith("settings ")), "no saved rules changed");
         await page.waitForFunction((was) => document.querySelector("#maskCard .msk-head button.text")?.textContent === was, offText);
         assert.deepEqual(errors, []);
       });

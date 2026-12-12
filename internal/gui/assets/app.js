@@ -22256,7 +22256,7 @@ function renderRedact(s, keep) {
   box.replaceChildren();
   find.replaceChildren();
   share.replaceChildren();
-  featOff(box, s, "redact", t("Nothing is masked until it is on. Choosing anything to mask below turns it on"));
+  if (!s.maskingPaused) featOff(box, s, "redact", t("Nothing is masked until it is on. Choosing anything to mask below turns it on"));
   const rowIn = (into, name, sub, ...tools) => {
     const r = el("div", "row pref");
     const who = el("div", "who");
@@ -22296,11 +22296,7 @@ function renderRedact(s, keep) {
   renderRedactRules(s, row);
   renderMaskActions(s);
   renderMaskTry(s);
-  const masking = s.redact || s.redactPersonal;
-  const why = t("Turn on Mask secrets or Mask personal data first");
-  privacyModelRow(find, masking ? "" : why);
-  const always = el("span", "static-pill" + (masking ? " on" : ""), masking ? t("Always on") : t("Off"));
-  rowIn(find, t("Rules"), masking ? t("Keys, tokens, emails and numbers whose checksum adds up: patterns that are certain, checked on every request") : why, always).id = "maskRulesRow";
+  renderMaskService(s, find, rowIn);
   if (window.hideAccounts) rowIn(share, t("Hide accounts"), t("Email addresses and account names on every page are blurred, for a screenshot to share"),
     onOff(window.hideAccounts.on(), (on) => { window.hideAccounts.set(on); renderSettings(); }));
   // what the last requests said, on Routing and Gateway (llxth1 on X);
@@ -22604,6 +22600,13 @@ function renderMaskTry(s) {
   const box = $("#maskTryList");
   if (!box) return;
   box.replaceChildren();
+  if (s.maskingPaused) {
+    clearTimeout(maskTry.timer);
+    maskTry.seq++;
+    maskTry.res = null;
+    box.append(el("div", "row pref", t("Masking service is off")));
+    return;
+  }
   const r = el("div", "row pref mask-try");
   const who = el("div", "who");
   // the section head names it; the row says only what it does

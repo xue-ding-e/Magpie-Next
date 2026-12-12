@@ -149,13 +149,13 @@ const lostRuns = {
 
 // what the row shows: its words and its New mark, whether they rest out of
 // sight for the hover card (hint) or are cut, that it is inside the list,
-// and that it is the page's first setting
+// and that it is the first detection method after the service switch
 const look = (page) => page.evaluate(() => {
   const r = document.querySelector("#privacyModelRow"), list = r.closest(".list").getBoundingClientRect();
   const sub = r.querySelector(".sub"), b = r.getBoundingClientRect(), v = r.querySelector(".val").getBoundingClientRect();
   return {
     name: r.querySelector(".name").firstChild.textContent, badge: r.querySelector(".name .badge.new")?.textContent, sub: sub.textContent,
-    first: r === document.querySelector("#setPage-privacy .list.prefs > .row"),
+    first: document.querySelector("#setPage-privacy .list.prefs > .row")?.id === "maskServiceRow" && r === document.querySelector("#findList > .row"),
     on: r.querySelector(".segs .opt.on")?.textContent, buttons: [...r.querySelectorAll("button.text")].map((x) => x.textContent),
     hint: getComputedStyle(sub).getPropertyValue("--hint").trim() === "1",
     cut: sub.scrollWidth > sub.clientWidth + 1 || sub.scrollHeight > sub.clientHeight + 1,
@@ -177,7 +177,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         let m = await look(page);
         assert.equal(m.name, w.name);
         assert.equal(m.badge, w.badge);
-        assert(m.first, "the model is the first setting under the card");
+        assert(m.first, "the service switch comes first, then the model under How it's found");
         assert(m.sub.includes("1.6 GB"), `says what it downloads: ${m.sub}`);
         if (lang !== "en") assert(!/no rule can find|Turning it on/.test(m.sub), `translated: ${m.sub}`);
         assert(m.hint && m.inside && !m.wide, `off, the explanation rests out of sight, for the hover card: ${JSON.stringify(m)}`);

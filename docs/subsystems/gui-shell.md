@@ -70,6 +70,13 @@ weight, style and stretch. Desktop text uses the app's 12px code scale; at the
 app's mobile-browser breakpoint all three use 16px, retaining the mobile input
 size while keeping the readable and editable representations consistent.
 
+Settings → Privacy starts with **Masking service**. Its switch and the button in
+Insights → Masking both save only this computer's service state through
+[`POST /api/masking/service`](../../internal/gui/masking.go). Turning it back
+on uses the saved rules, lists, model and key policies, including after a restart.
+Existing profiles start with the service available and their previous choices.
+The switch stays local when copying masking settings or syncing a setup.
+
 Settings → Privacy retains the original Masked words and Never mask settings.
 [`dictionary.js`](../../internal/gui/assets/dictionary.js) extends that renderer
 with Manage local dictionary, loading

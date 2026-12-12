@@ -1176,10 +1176,11 @@ const KEY_REDACT = [
 function gatewayRedactBadge(k) {
   const own = k.redact || "";
   const cur = KEY_REDACT.find((o) => o.v === own) || KEY_REDACT[0];
+  const paused = state.settings?.maskingPaused;
   const b = el("button", "amodels key-redact" + (own ? " set" : ""));
   b.type = "button";
-  b.textContent = t(own === "on" ? "Masking on" : own === "off" ? "Masking off" : "Masking");
-  b.title = t(own === "on" ? "This key's requests are always masked" : own === "off" ? "This key's requests are never masked" : "This key's requests are masked as Settings › Privacy says");
+  b.textContent = t(paused || own === "off" ? "Masking off" : own === "on" ? "Masking on" : "Masking");
+  b.title = paused ? t("Masking service is off") : t(own === "on" ? "This key's requests are always masked" : own === "off" ? "This key's requests are never masked" : "This key's requests are masked as Settings › Privacy says");
   b.setAttribute("aria-label", t("Masking"));
   b.setAttribute("aria-haspopup", "menu");
   b.setAttribute("aria-expanded", "false");

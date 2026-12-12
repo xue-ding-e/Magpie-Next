@@ -344,6 +344,13 @@ func TestNativeAnyMasks(t *testing.T) {
 	if rec.Code != 415 || len(up.asked()) != 1 {
 		t.Fatalf("not JSON: %d %s; vendor asked %d", rec.Code, rec.Body, len(up.asked()))
 	}
+	if err := settings.SetMaskingPaused(true); err != nil {
+		t.Fatal(err)
+	}
+	rec = nativeDo(h, "POST", "http://127.0.0.1:3425"+NativePath+"vendor/v2/upload", "127.0.0.1:50000", "raw "+secret)
+	if seen := up.asked(); rec.Code != 201 || len(seen) != 2 || seen[1].body != "raw "+secret {
+		t.Fatal("paused masking still intercepted the native upload", rec.Code)
+	}
 }
 
 // An answer reaches the caller as the vendor sends it: a stream's first

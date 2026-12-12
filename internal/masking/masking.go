@@ -40,9 +40,9 @@ func (m Masker) optionsCtx(ctx context.Context) redact.Options {
 	return optionsCtx(ctx)
 }
 
-// Wanted says settings st ask for anything to be masked.
+// Wanted says the service is enabled and configured to mask something.
 func Wanted(st settings.Settings) bool {
-	return st.Redact || st.RedactPersonal || len(st.RedactWords) > 0 || localdictionary.Wanted()
+	return !st.MaskingPaused && (st.Redact || st.RedactPersonal || len(st.RedactWords) > 0 || localdictionary.Wanted())
 }
 
 func options() redact.Options { return optionsCtx(context.Background()) }
@@ -81,7 +81,13 @@ func WithUnread(ctx context.Context) (context.Context, func() int) {
 // optionsCtx is options with the model's wait ending with ctx, for the
 // route ctx has (WithRoute).
 func optionsCtx(ctx context.Context) redact.Options {
-	st := settings.Shared()
+	return optionsFor(ctx, settings.Shared())
+}
+
+func optionsFor(ctx context.Context, st settings.Settings) redact.Options {
+	if st.MaskingPaused {
+		return redact.Options{}
+	}
 	o := redact.Options{Secrets: st.Redact, Personal: st.RedactPersonal, Kinds: st.RedactKinds, Words: st.RedactWords, WordsAnyCase: st.RedactWordsAnyCase, WordsWhole: st.RedactWordsWhole, Rules: st.RedactRules,
 		Actions: st.RedactActions, Allow: st.RedactAllow, Shape: st.RedactShape}
 	dictionary, allowed, err := localdictionary.Matchers()
@@ -156,11 +162,19 @@ var fetch = func(m pii.Model, on bool) {
 	fetched.Unlock()
 	m.Download(func() {
 		if on {
-			m.Warm()
+			WarmModel(m)
 		} else if ok, err := settings.UseDefaultRedactModel(m.ID()); ok && err == nil {
-			m.Warm()
+			WarmModel(m)
 		}
 	})
+}
+
+// WarmModel loads the model only while the service is on. A download can
+// finish after a pause, and its weights are then ready for a later request.
+func WarmModel(m pii.Model) {
+	if !settings.Shared().MaskingPaused {
+		m.Warm()
+	}
 }
 
 // picked is the local model st has masking use; a var for tests. One
@@ -190,7 +204,7 @@ func toGuard() {
 	g.Download(func() {
 		if settings.Shared().RedactModelName == "" && settings.UseRedactModel(pii.AstrLinkGuard) == nil {
 			pii.Of(pii.PrivacyFilter).Stop()
-			g.Warm()
+			WarmModel(g)
 		}
 	})
 }
@@ -367,12 +381,18 @@ func find(ctx context.Context, m pii.Model, texts []string) ([][]redact.Found, e
 // ModelOn says Settings → Privacy's local model masks requests, as the
 // user turned it on: only then is a request held back for a model that
 // fails, and waited for it strictWait (model's strict).
-func ModelOn() bool { return settings.Shared().RedactModel }
+func ModelOn() bool {
+	st := settings.Shared()
+	return !st.MaskingPaused && st.RedactModel
+}
 
 // ModelBusy says what the local model is doing that a request may wait
 // on, for the error of one that waited too long: "" when nothing.
 func ModelBusy() string {
 	st := settings.Shared()
+	if st.MaskingPaused {
+		return ""
+	}
 	return busy(picked(st).Now())
 }
 
@@ -449,10 +469,14 @@ func told(hits *[]gwmw.Hit) func(redact.Hit) {
 // Preview is s as the settings would send it, and what was found in it,
 // with nothing remembered: no placeholder is kept for the replies, and
 // none of its values is masked again later as one seen before. With
-// masking off it is as masking would be turned on (Off says so), so the
-// user can try it first.
+// no rules selected it shows the default rules (off says so). Pausing the
+// whole service returns the original text.
 func Preview(s string) (out string, hits []gwmw.Hit, off bool) {
-	o := options()
+	st := settings.Shared()
+	if st.MaskingPaused {
+		return s, nil, false
+	}
+	o := optionsFor(context.Background(), st)
 	if !o.Secrets && !o.Personal && len(o.Words) == 0 && o.Dictionary == nil {
 		o.Secrets, o.Personal, off = true, true, true
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/gwmw"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/usage"
 )
 
@@ -253,15 +254,14 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 	// what goes out is masked, unless the provider is set to go unmasked;
 	// fails closed before the client is answered
 	var mask *realtimeMask
+	st := settings.Shared()
 	if !c.unmasked() {
-		mctx, m, err := maskingFor(r.Context())
+		var err error
+		mask, err = realtimeMaskFor(r.Context(), st)
 		if err != nil {
 			up.Close(websocket.StatusGoingAway, "")
 			refuse(maskStatus(err), err.Error())
 			return
-		}
-		if m != nil {
-			mask = &realtimeMask{ctx: mctx, m: m}
 		}
 	}
 
@@ -317,7 +317,7 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	sess := &realtimeSession{s: s, r: r, c: c, asked: asked, mask: mask}
+	sess := &realtimeSession{s: s, r: r, c: c, asked: asked, mask: mask, maskingPaused: st.MaskingPaused}
 	status, why := sess.pipe(ctx, client, up)
 	call.Status, call.Millis, call.Usage = status, time.Since(start).Milliseconds(), sess.total
 	call.Error = cmpOr(why, sess.lastErr)
@@ -488,6 +488,14 @@ type realtimeMask struct {
 	m   gwmw.Masker
 }
 
+func realtimeMaskFor(ctx context.Context, st settings.Settings) (*realtimeMask, error) {
+	ctx, m, err := maskingForSettings(ctx, st)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	return &realtimeMask{ctx: ctx, m: m}, nil
+}
+
 // out is a client's frame masked, or the error to hold it back for.
 func (rm *realtimeMask) out(b []byte) ([]byte, error) {
 	got, err := gwmw.Safely(func() []byte {
@@ -521,11 +529,12 @@ func audioFrame(typ string) bool {
 }
 
 type realtimeSession struct {
-	s     *Server
-	r     *http.Request
-	c     candidate
-	asked string
-	mask  *realtimeMask
+	s             *Server
+	r             *http.Request
+	c             candidate
+	asked         string
+	mask          *realtimeMask
+	maskingPaused bool
 
 	mu      sync.Mutex
 	total   Usage
@@ -602,6 +611,8 @@ func (h realtimeHeld) Error() string { return h.err.Error() }
 // copy passes from's frames to to, masking a client's and counting the
 // vendor's usage, until from ends.
 func (rs *realtimeSession) copy(ctx context.Context, from, to *websocket.Conn, fromClient bool) error {
+	// Each direction owns its snapshot. Audio frames never consult the masker.
+	mask, paused := rs.mask, rs.maskingPaused
 	for {
 		typ, b, err := from.Read(ctx)
 		if err != nil {
@@ -609,16 +620,24 @@ func (rs *realtimeSession) copy(ctx context.Context, from, to *websocket.Conn, f
 		}
 		if typ == websocket.MessageText {
 			kind := topGet(b, "type").String()
-			switch {
-			case audioFrame(kind):
-			case fromClient && rs.mask != nil:
-				if b, err = rs.mask.out(b); err != nil {
-					return realtimeHeld{err}
+			if !audioFrame(kind) {
+				if st := settings.Shared(); !rs.c.unmasked() && st.MaskingPaused != paused {
+					paused = st.MaskingPaused
+					mask, err = realtimeMaskFor(rs.r.Context(), st)
+					if err != nil {
+						return realtimeHeld{err}
+					}
 				}
-			case !fromClient:
-				rs.heard(kind, b)
-				if rs.mask != nil {
-					b = rs.mask.in(b)
+				switch {
+				case fromClient && mask != nil:
+					if b, err = mask.out(b); err != nil {
+						return realtimeHeld{err}
+					}
+				case !fromClient:
+					rs.heard(kind, b)
+					if mask != nil {
+						b = mask.in(b)
+					}
 				}
 			}
 		}

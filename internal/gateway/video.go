@@ -1234,7 +1234,7 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	defer func() { noted(call.Provider, model) }()
 	if n > 0 && f.Prompt == prompt { // the prompt's mask wraps w already
 		var done func()
-		w, done = restoring(w)
+		w, done = restoring(w, true)
 		defer done()
 	}
 	ctx, cancel := drawWithin(r.Context(), videoTimeout)
@@ -1555,7 +1555,7 @@ func (s *Server) openAIVideo(ctx context.Context, p provider.Provider, vendorID,
 // videosGet answers how a video is going.
 func (s *Server) videosGet(w http.ResponseWriter, r *http.Request) {
 	// A later poll can echo the prompt masked when the video was created.
-	w, done := restoring(w)
+	w, done := restoring(w, false)
 	defer done()
 	id := r.PathValue("id")
 	p, vendorID, started, err := videoMaker(id)

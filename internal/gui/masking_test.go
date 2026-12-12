@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,60 @@ import (
 	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/settings"
 )
+
+func TestMaskingServiceSwitchKeepsSettings(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := settings.Save(settings.Settings{
+		RedactPersonal: true, RedactWords: []string{"Nightjar"}, RedactWordsWhole: true,
+		RedactKinds: map[string]bool{"ip": false}, RedactAllow: []string{"allowed@example.test"},
+		RedactRules:   []redact.Rule{{Kind: "PROJECT", Prefix: "test_project_"}},
+		RedactActions: map[string]string{"EMAIL": "block"}, RedactModelOff: true,
+		RedactRouteTo: "local/private", Theme: "dark",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := settings.Load()
+	srv := webPageHandler(t, webHost{func() {}}, nil)
+	set := func(body string, want int) {
+		t.Helper()
+		rw := httptest.NewRecorder()
+		srv.ServeHTTP(rw, httptest.NewRequest("POST", "/api/masking/service", strings.NewReader(body)))
+		if rw.Code != want {
+			t.Fatalf("service %s: HTTP %d, want %d", body, rw.Code, want)
+		}
+	}
+	set(`{"on":false}`, http.StatusOK)
+	paused := settings.Load()
+	want := before
+	want.MaskingPaused = true
+	if !reflect.DeepEqual(paused, want) {
+		t.Fatal("pausing changed other settings")
+	}
+	if masking.Wanted(settings.Load()) {
+		t.Fatal("requests still ask for masking after the service was turned off")
+	}
+	set(`{}`, http.StatusBadRequest)
+	var modelCalls []string
+	model := &fakeModel{id: "downloaded", installed: true, did: &modelCalls}
+	masking.WarmModel(model)
+	if len(modelCalls) != 0 {
+		t.Fatal("a completed download started a model while paused")
+	}
+	if text, hits, demo := masking.Preview("Nightjar"); text != "Nightjar" || len(hits) != 0 || demo {
+		t.Fatal("the preview still runs masking while the service is off")
+	}
+	// A save from a window opened before the switch must keep it off.
+	if err := settings.Save(before); err != nil {
+		t.Fatal(err)
+	}
+	if masking.Wanted(settings.Load()) {
+		t.Fatal("an unrelated save restarted masking")
+	}
+	set(`{"on":true}`, http.StatusOK)
+	if got := settings.Load(); !masking.Wanted(got) || !reflect.DeepEqual(got, before) {
+		t.Fatal("resuming did not restore exactly the saved profile")
+	}
+}
 
 // Settings → Privacy reads what masking swapped: the summary, the records
 // newest first, one record, and a value only while the masker remembers
