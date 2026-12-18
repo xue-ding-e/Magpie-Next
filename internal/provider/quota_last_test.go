@@ -37,6 +37,13 @@ func TestKeepLast(t *testing.T) {
 		t.Fatalf("login: %+v", q)
 	}
 
+	// Windows reports WSAECONNREFUSED without the words "connection refused".
+	limited.Error = "dial tcp 127.0.0.1:1: connectex: No connection could be made because the target machine actively refused it."
+	if q := keepLast(limited, ""); q.AsOf == nil || len(q.Windows) != 2 || q.Windows[0].Used != 40 {
+		t.Fatalf("Windows connection refusal lost the previous reading: %+v", q)
+	}
+	limited.Error = errClaudeNotAsked.Error()
+
 	// a sign-in gone bad is said, not covered up
 	if q := keepLast(SubscriptionQuota{Provider: "claude", User: "a@x.com", Error: "Claude Code's sign-in has expired"}, ""); q.Error == "" {
 		t.Fatalf("expired: %+v", q)

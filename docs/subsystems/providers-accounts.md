@@ -698,7 +698,9 @@ snapshot; the GUI says it was not refreshed this time rather than that a
 request failed. Network failures, unavailable `/usage` and account refusals
 are not deferred reads. A failed read that an old reading stands in for
 carries its error as `readError`, which the GUI shows after the date, so
-a stand-in that lasts days still says why. Both fields also reach
+a stand-in that lasts days still says why. This includes a connection
+refusal reported as “target machine actively refused” on Windows
+(`TestKeepLast`, `TestCodexUsageSaysWhy`). Both fields also reach
 `magpie quota --json` and the gateway report. [`quota_last.go`](../../internal/provider/quota_last.go),
 `TestQuotaDeferredReadIsNotFailure`.
 
