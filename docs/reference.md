@@ -2356,26 +2356,33 @@ result for every request: who went first, and why.
    under 90%), so sessions side by side each keep an account of their own;
    a Claude Code subagent goes with its session's account.
 
-So routing decides who goes first only for a conversation nobody has
-answered yet. An account that has used 90% goes behind the others for new
-conversations, but a conversation already on it stays there until 98%.
+Under Quota first, Auto also compares remaining quota at a new turn.
+When another comparable account leads by at least five percentage points,
+the turn goes there even if the previous account's cache is warm. A tool
+loop already under way stays together. Explicit Session and Strict keep
+their own rules.
 
-**The routings.** Quota first, Least used first and Use before expiry go by the share
-used of the fullest window that counts the model, the 5-hour window
-included. Quota first and Use before expiry put an account behind the others once a
-window is at 90% or more, and behind those once one is at 98% or more,
-each of these groups ordered by the share used.
+**The routings.** Quota first, Least used first and Use before expiry
+consider the fullest window that counts the model, including the 5-hour
+window. Quota first and Use before expiry hold back accounts at 90% of
+a short rate limit. A weekly budget alone can still be spent then.
+At 98% of a window an account normally goes last. An explicit reset
+priority can use the final 2% before renewal, subject to usage caps.
 
-- **Quota first** (the default): of the accounts under 90%, the one whose
-  allowance renews soonest goes first, because what it has left is lost at
-  the reset. It is not load balancing: every new conversation goes to that
-  account too, the others showing "one renewing sooner goes first" on the
-  Routing page, until it runs low (its 5 hours at 90%; a week renewing
-  soonest is spent to 98%). To spread conversations, set *Stays* to
-  *Session*, or pick Least used first. The biggest window decides: the week, then the 5 hours only
-  when the weeks renew in the same hour. Reset times are compared to the
-  hour, by the clock: 13:55 and 14:05 are different hours, 14:05 and
-  14:55 the same. An account
+- **Quota first** (the default, formerly Smart) favors earlier renewals.
+  For accounts serving the same model on the same provider and budget
+  cycle, it takes the earliest reset and those up to 24 hours later,
+  then repeats with the remaining accounts. Within each set, the account
+  with the highest percentage left in its tightest window goes first.
+  With 96%, 69% and 79% left and all weeks resetting an hour apart,
+  the order is 96%, 79%, 69%. If the first fails, the 79% account
+  takes over. Equal shares favor fewer tokens served recently. Concurrent
+  requests can spread to an account within one percentage point of the
+  leader. A selected reset priority still comes first.
+  The [routing reference](subsystems/gateway-routing.md#quota-first-for-subscription-accounts)
+  covers the comparison and its exceptions.
+  For other accounts and remaining ties the biggest window decides,
+  with the shorter windows breaking ties in the same clock hour. An account
   with no week (Claude Enterprise) goes by its 5 hours. Credits that
   run out before their window renews, or that have no reset at all
   (WorkBuddy's packages, each ending on its own day), count as renewing
@@ -2511,7 +2518,7 @@ depends on the routing:
 | --- | --- |
 | In order | Everything: the first takes every request it can. |
 | In turn | Where the rotation goes next. |
-| Quota first | Only between accounts whose windows all renew in the same hours, or whose shares used are equal. |
+| Quota first | After remaining share, recent token use and the renewal order tie for comparable accounts. |
 | Least used first | Only between accounts with the same share used and the same tokens sent lately. |
 | Use before expiry | Only between accounts in the same pace band that magpie sent the same tokens lately, in practice none since magpie started. |
 | Speed first | Only between those within a tenth of each other's speed, and among those not measured lately. |

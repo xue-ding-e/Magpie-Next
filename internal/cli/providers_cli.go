@@ -51,7 +51,10 @@ const providerUsage = `usage:
                                           Codex its sealed item as it came (a Responses API, a ChatGPT account,
                                           Copilot), compaction=magpie, the default, has magpie summarise
                                           routing=smart|order|rotate|usage|pace|weight|free|fast|drain|pace-drain spreads
-                                          requests over its keys or accounts (fast: the one that answered fastest lately
+                                          requests over its keys or accounts. Smart favors more quota left among
+                                          accounts on the same cycle resetting within 24h of the earliest.
+                                          Auto switches a warm chat at a 5-point gap on a new turn.
+                                          (fast: the one that answered fastest lately
                                           first; drain: one until it is used up, then the next, never back to an earlier
                                           one; pace-drain: the one with the most left per hour until it renews, kept
                                           until it is used up, then picked again);

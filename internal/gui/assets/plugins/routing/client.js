@@ -822,7 +822,7 @@ function routingPage(part) {
   };
   const API = { anthropic: "Anthropic", chat: "OpenAI", responses: "OpenAI Responses", gemini: "Gemini" };
   const MODES = {
-    "": ["Quota first", "Quota first: of the accounts with quota to spare, the one whose allowance renews soonest goes first — what it has left would be lost at the reset. The week decides; an account with five hours and no week goes by its five hours, and one whose month its weeks can no longer use up before it renews by its week. One at 90% or more waits until the others can't answer; one resting after a failure goes last."],
+    "": ["Quota first", "Quota first prefers earlier renewals. For the same provider, model and cycle, accounts resetting within 24 hours of the earliest are ranked by the percentage left in their tightest limit. Ties favor less recent token use. Resting accounts go last."],
     order: ["In order", "In order: the first answers everything until it can't; then the next."],
     drain: ["Until used up", "Until used up: one answers everything until its quota is used up; then the next, which keeps them even after the one before renews."],
     // guhailin3 on X (routes.PaceDrain)
@@ -1079,6 +1079,20 @@ function routingPage(part) {
     return t("Nothing could take {model}.", { model: r.model });
   }
 
+  // Use the gateway's comparison groups, including for the second try
+  // after a failure. Old traces carry only the renewal sort keys.
+  const sameQuotaBand = (a, b) => a.quotaBand && a.quotaBand === b.quotaBand && !a.routing && !b.routing
+    && a.provider === b.provider && a.model === b.model && a.fixed === b.fixed && a.fast === b.fast && a.ultra === b.ultra
+    && a.fallback === b.fallback && (a.via || []).join("/") === (b.via || []).join("/")
+    && !a.sunk && !b.sunk && !b.rest && !b.reserve && !b.busy && !b.creditsLast && !!a.resetPriority === !!b.resetPriority;
+  function quotaWhy(a, b) {
+    if (!b || !sameQuotaBand(a, b)) return null;
+    const vars = { who: who(a), left: pct(100 - a.used), other: who(b), less: pct(100 - b.used) };
+    if (a.used < b.used) return t("{who} has {left} left and {other} has {less}. Their quotas reset within 24 hours of each other.", vars);
+    if (a.used === b.used && (a.tokens || 0) < (b.tokens || 0)) return t("{who} and {other} both have {left} left. {who} used fewer tokens recently.", vars);
+    return null;
+  }
+
   // why routing put the first where it did
   function firstWhy(r) {
     const f = r.order[0];
@@ -1108,6 +1122,7 @@ function routingPage(part) {
         ? t("In order: with {rested} resting after a failure, {who} is the first that can answer.", { rested: ahead.join(", "), who: w })
         : t("In order: {who} is first, and answers everything while it can.", { who: w });
     }
+    if (f.quotaSpread) return t("{who} has fewer requests in progress. The remaining quotas differ by at most one percentage point.", { who: w });
     if (f.resetPriority) return t(f.resetSoonest
       ? "{who} goes first: its selected quota resets in {d}, earliest among the preferred accounts."
       : "{who} goes first: its selected quota resets in {d}; current routing chooses among the preferred accounts.", { who: w, d: dur(at(f.resetPriority) - at(r.time)) });
@@ -1228,6 +1243,8 @@ function routingPage(part) {
     const next = peers.find((p) => p.known && group(p) === "fine");
     const soon = renewsBy(f).find(Boolean);
     if (!next) return t("{who} goes first: it has quota to spare, and the others are kept for last.", { who: w });
+    const byQuota = quotaWhy(f, next);
+    if (byQuota) return byQuota;
     const { c, k, lapse } = cmpRenews(f, next);
     if (c < 0 && k === 0 && known0(f.restarts)) return t("{who} goes first: of those with quota to spare, its allowance starts again soonest — one of its Codex resets about to run out is used by itself in {d}, and what it has left then is lost. {other} renews later and keeps its own.", { who: w, d: dur(at(f.restarts) - at(r.time)), other: who(next) });
     // its credits run out before its window renews, and before the next
@@ -1266,6 +1283,11 @@ function routingPage(part) {
     if (!weighedWith(r, x).includes(f) || memberSplit(r, f, x)) return null;
     const kept = ["session", "turn", "cache"].includes(r.affinity?.why) ? "kept" : null;
     if (r.sealedTask || ruleWhy(r, true) || f.learns || !f.known || group(f) !== "fine" || f.useFirst && !x.useFirst) return kept;
+    if (sameQuotaBand(f, x)) {
+      if (f.quotaSpread) return null;
+      if (f.used !== x.used) return f.used < x.used ? "quota" : kept;
+      if ((f.tokens || 0) !== (x.tokens || 0)) return kept;
+    }
     const { c, k, lapse } = cmpRenews(f, x);
     return c >= 0 ? kept : lapse || expiresAt(f, k) ? "expires" : "sooner";
   }
@@ -1425,6 +1447,7 @@ function routingPage(part) {
       case "back": return t("{who} took this conversation while {first}, listed ahead of it in the group, couldn't; {first} is ready again, so turn {n} goes back to it.", { who: last, first: who(r.order[0]), n: a.turn });
       case "hours": return t("{who} answered this conversation last, by rule {rule}, but the rule's hours are over, so turn {n} goes where the group routes it.", { who: last, rule: r.rule?.ended, n: a.turn });
       case "reset-priority": return t("{first} has quota about to reset, so this new turn uses its reset priority instead of staying on {who}.", { first: who(r.order[0]), who: last });
+      case "quota": return t("The new turn moves from {who} to {first} because it has at least 5 percentage points more quota left.", { who: last, first: who(r.order[0]) });
       case "no-cache": return t("{who} answered this conversation last, but the vendor then read only {r} tokens of it from its cache and wrote {w} — not worth staying for.", { who: last, r: tokens(a.cacheRead || 0), w: tokens(a.cacheWrite || 0) });
       case "cold": return t("{who} answered this conversation {d} ago, longer than the 5 minutes a vendor keeps a prompt cached — so routing decides afresh.", { who: last, d: ago });
       case "off": return t("Affinity is off: each request is routed afresh, whoever answered its conversation before.");
@@ -3567,6 +3590,7 @@ function routingPage(part) {
           : tiered(w) && group(w) === "spent" ? quota(w, "{n} used · all but used up", "{n} left · all but used up")
           : tiered(w) && group(w) === "low" ? quota(w, "{n} used · kept for last", "{n} left · kept for last")
           : (b = behindWhy(r, w)) === "kept" ? quota(w, "{n} used · conversation kept on another", "{n} left · conversation kept on another")
+          : b === "quota" ? quota(w, "{n} used · another account has more quota left", "{n} left · another account has more quota left")
           : b === "sooner" && soon ? quota(w, "{n} used · renews in {d} · one renewing sooner goes first", "{n} left · renews in {d} · one renewing sooner goes first", { d: dur(soon - n) })
           : b === "expires" && soon ? quota(w, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
           : b === "sooner" ? quota(w, "{n} used · one renewing sooner goes first", "{n} left · one renewing sooner goes first")
@@ -4087,6 +4111,13 @@ function routingPage(part) {
     const as = asides(r);
     as.forEach((a, i) => items.push([a, "aside", undefined, as.about[i]]));
     r.tries.forEach((tr, i) => {
+      if (i && !tryOk(r.tries[i - 1])) {
+        const w = tried(r, tr), pos = r.order.indexOf(w);
+        if (pos > 0 && w.quotaBand && r.tries[i - 1].id !== tr.id) {
+          const byQuota = quotaWhy(w, r.order[pos + 1]);
+          if (byQuota) items.push([byQuota, "aside", undefined, w]);
+        }
+      }
       items.push([tryWhy(r, i), tr.done ? (tryOk(tr) ? "ok" : "bad") : "wait", undefined, tried(r, tr)]);
       // the id it went out under, when another than its model's: the
       // variant a plugin picked for the effort (Antigravity's …-high), a
@@ -6857,7 +6888,7 @@ function routingPage(part) {
     strict: "A conversation stays with the account or key that answered it and never moves to another, even past its usage cap: when that one is rate limited or out of quota, the error goes to the agent. New conversations are routed as usual.",
   };
   const GROUP_HINT = {
-    "": "Quota first, over the members' accounts and keys together: of the subscriptions with quota to spare, the one whose allowance renews soonest goes first — the week decides, and an account with five hours and no week (Claude Enterprise) goes by its five hours, so ahead of every week renewing later, and one whose month its weeks can no longer use up before it renews by its week; one resting after a failure goes last.",
+    "": "Quota first ranks members by renewal time. For the same provider, model and cycle, accounts resetting within 24 hours of the earliest use the highest remaining percentage first. Resting accounts go last.",
     order: "In order: the first model until it can't answer, then the next — each over its own accounts or keys as its provider routes them.",
     drain: "Until used up: one account or key, across the members, takes every request until it is used up; then the next in the list, which keeps them even after an earlier one renews. One rate limited or failing is passed over only while it rests.",
     "pace-drain": MODES["pace-drain"][1],
@@ -9992,7 +10023,7 @@ function routingPage(part) {
       rHint2.textContent = d.members.length < 2 ? t("With two models or more, a rule can send some turns to one of them first.")
         : d.routing === "manual" ? t("The rules wait while you pick the model by hand.")
         : none ? (d.routing ? t("No rules: the members go by the routing set under Advanced, {mode}; if one fails, the next takes over.", { mode: t((GROUP_ROUTE_OPTS.find((o) => o[0] === d.routing) || ["", d.routing])[1]) })
-          : t("No rules: Quota first, which doesn't judge how hard a task is. The member whose allowance renews soonest goes first, ties in the listed order; if it fails, the next takes over.")) : "";
+          : t("No rules: Quota first, which doesn't judge how hard a task is. Members are ranked by renewal time, with remaining quota deciding between comparable accounts. If one fails, the next takes over.")) : "";
       rHint2.hidden = !rHint2.textContent;
       let focus = null;
       d.rules.forEach((r, i) => {

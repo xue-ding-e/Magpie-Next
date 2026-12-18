@@ -120,7 +120,8 @@ const groupUsage = `usage:
            match, in the order magpie models lists them; one both named and matched keeps its named place.
            A pattern never matches a group. models-=<pattern> drops the pattern; magpie group <id> shows
            how many models each matches now, and says when one matches nothing
-  routing  smart   (default) of the subscriptions with quota to spare, the one renewing soonest first
+  routing  smart   (default) earlier renewals first. For the same provider, model and cycle,
+                   compare remaining shares within 24 hours of the earliest reset, most left first
            order   the first model until it can't answer, then the next
            drain   one account or key until it is used up, then the next, and stays there: an
                    earlier one that renews meanwhile doesn't take the requests back

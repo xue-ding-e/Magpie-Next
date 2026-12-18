@@ -45,6 +45,9 @@ func burstSpread(routing string, g *provider.Group, sameMember, reorder bool, cs
 		if best > 0 {
 			cs = append(append([]candidate{cs[best]}, cs[:best]...), cs[best+1:]...)
 			pl.order = append(append([]Weighed{pl.order[best]}, pl.order[:best]...), pl.order[best+1:]...)
+			if pl.order[0].QuotaBand != 0 {
+				pl.order[0].QuotaSpread = true
+			}
 			if routingOf(routing) == provider.Rotate {
 				for j := range pl.order {
 					pl.order[j].Turn = j == 0
@@ -72,6 +75,7 @@ func burstSpread(routing string, g *provider.Group, sameMember, reorder bool, cs
 // remote magpie), and alike by what its routing goes by — any of a round
 // In turn; By pace, both on a pace alike within a tenth with no wallet
 // told apart and neither near its cap; Least used, used within a point.
+// Quota first spreads only among comparable accounts within one point.
 // Other routings pick for their own reasons and keep their order. In a
 // group, one of a provider routed its own way is alike only to its own
 // provider's, by its provider's routing; a group in the group keeps its
@@ -106,6 +110,8 @@ func burstAlike(routing string, g *provider.Group, sameMember bool, cs []candida
 		}
 	}
 	switch routingOf(routing) {
+	case "":
+		return sameQuotaBand(a, b) && math.Abs(a.Used-b.Used) <= 1
 	case provider.Rotate:
 		return true
 	case provider.Pace:

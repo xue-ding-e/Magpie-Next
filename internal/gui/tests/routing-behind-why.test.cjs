@@ -93,6 +93,55 @@ const cases = [["", false, "", 0], [", kept on the one renewing sooner", true, "
 const rowText = (page, who) => page.locator(".rt-accts > li", { hasText: who }).first().locator(".st, em").first();
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: Quota first explains a later reset winning on remaining share`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const reason = { en: "more quota left", zh: "剩余额度更多", "zh-TW": "剩餘額度較多", ja: "残り枠が多い", de: "mehr Kontingent übrig" };
+    for (const [lang, text] of Object.entries(reason)) {
+      const route = routeOf(false, "");
+      delete route.group;
+      route.model = "codex/gpt-5.5";
+      route.agent = route.provider = "codex";
+      const account = (id, used, hours) => ({
+        id, who: id + "@example.com", provider: "codex", name: "ChatGPT", kind: "account", agent: "codex", model: "gpt-5.5",
+        routing: "", known: true, used, quotaBand: 1, renews: [iso(now + hours * H)],
+      });
+      route.order = [account("third", 21, 161), account("second", 31, 160)];
+      route.tries[0].id = "third";
+      route.tries[0].model = "gpt-5.5";
+      route.affinity = { why: "quota", last: "second", turn: 2 };
+      const page = await browser.newPage({ viewport: { width: 420, height: 840 }, reducedMotion: "reduce" });
+      try {
+        page.setDefaultTimeout(8000);
+        await page.route("**/*", serve(lang, route));
+        await page.goto("http://magpie.test/?view=routing");
+        const why = await page.locator(".rt-steps li.why").first().textContent();
+        for (const s of ["third@example.com", "79%", "second@example.com", "69%"]) assert.ok(why.includes(s), why);
+        const row = await rowText(page, "second@example.com").textContent();
+        assert.ok(row.includes(text), `${lang}: ${row}`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        const steps = page.locator(".rt-steps li.aside");
+        assert.ok((await steps.allTextContents()).some((s) => s.includes("second@example.com") && s.includes("third@example.com") && s.includes("5")));
+        // The first account can fail in the same request. Show why its
+        // replacement went ahead of another account that renews sooner.
+        route.affinity = { why: "first" };
+        route.order.unshift(account("first", 4, 159));
+        route.tries.unshift({ ...route.tries[0], id: "first", status: 529, fail: "other",
+          rest: { key: "first/gpt-5.5", model: "gpt-5.5", by: "retry-after", why: "other", status: 529, until: iso(now + 332e3) } });
+        await page.reload();
+        await page.locator(".rt-steps li.bad").first().waitFor();
+        const after = await steps.allTextContents();
+        assert.ok(after.some((s) => s.includes("79%") && s.includes("69%")), after.join("\n"));
+        if (process.env.ARTIFACT_DIR && lang === "zh") {
+          await page.setViewportSize({ width: 1150, height: 870 });
+          await page.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `quota-first-${engine}.png`) });
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  });
+
   test(`${engine}: a Smart row with quota left says why another went first`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

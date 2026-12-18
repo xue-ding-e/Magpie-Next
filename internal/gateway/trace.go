@@ -358,6 +358,10 @@ type Weighed struct {
 	Known    bool    `json:"known,omitempty"`  // the vendor said what the account has left
 	Learns   bool    `json:"learns,omitempty"` // not known, but its answer will tell
 	Used     float64 `json:"used"`             // share of the allowance counting the model, used
+	// QuotaBand links comparable accounts in this pool. Zero leaves the
+	// original strategy's explanation in place, also for older traces.
+	QuotaBand   int  `json:"quotaBand,omitempty"`
+	QuotaSpread bool `json:"quotaSpread,omitempty"` // fewer requests in flight broke a near tie
 	// WeekLow: Used is at 90% or more for its week alone, so Smart and Use
 	// before expiry keep it with those that have room rather than for
 	// last (routes.Seat.WeekLow); false under another routing
@@ -670,6 +674,7 @@ func weighed(c candidate, p provider.Provider, wg weighing, fallback bool, from 
 	switch {
 	case c.p.Account != nil:
 		w.Kind, w.Who, w.Agent, w.Plan = "account", c.p.Account.User, c.p.Account.Agent, c.p.Account.Plan
+		w.QuotaBand = c.quotaBand
 		if w.Agent == "plugin" {
 			// a plugin's account is told as its provider's: a moved Grok's
 			// plan reads as the built-in's did

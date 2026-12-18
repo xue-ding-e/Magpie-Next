@@ -4014,6 +4014,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	}
 	leastHeldIt := aff.Why == "first" && (rotate || spread)
 	reorder := !aff.Kept && aff.Why != "strict" && pin == "" && leadAccount == "" && checkpoint == nil && !leastHeldIt
+	// Do not undo a session's choice or narrow the quota gap that
+	// justified leaving a warm cache by spreading this request again.
+	if len(pl.order) > 0 && pl.order[0].QuotaBand != 0 && (aff.Why == "lead" || aff.Why == "quota") {
+		reorder = false
+	}
 	cands, pl, unburst := burstSpread(poolRouting, poolGroup, hit != nil && hit.Use != "", reorder, cands, pl)
 	defer unburst()
 	// of those resting, only the one back soonest is asked (#1799); the

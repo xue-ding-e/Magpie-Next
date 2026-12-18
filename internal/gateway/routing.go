@@ -2802,7 +2802,7 @@ func route(p provider.Provider, cs []candidate, model string, from provider.Prot
 type weighing struct {
 	lefts map[allowanceKey]left // the allowance of each account and model
 
-	tokens map[string]float64 // least used: tokens each served lately
+	tokens map[string]float64 // tokens served lately, including Quota first's tie-break
 
 	// free is each seat's model costing nothing there, by rest key: filled
 	// only when the routing weighs by it (routes.Strategy.ByFree)
@@ -2861,6 +2861,7 @@ type left struct {
 	// no rate cap of it near full (Allowance.CapUsed, routes.Seat.WeekLow)
 	weekLow bool
 	renews  []time.Time
+	budget  time.Duration // longest budget window that counts this model
 	// fullest: when the window used is the share of renews
 	// (Allowance.Fullest), zero when not known
 	fullest time.Time
@@ -3011,6 +3012,9 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 				restarts: rs, dueRestart: !rs.IsZero() && due.Equal(rs), credits: spendsCredits(c.p, a)} // one not known counts as unused
 			l.dueExpiry = !l.dueRestart && !l.lapse.IsZero() && due.Equal(l.lapse)
 			l.weekLow = u >= lowShare && u < usedShare && a.CapUsed(m, now) < lowShare
+			if c.p.Account != nil && (p.Routing == "" || group && c.p.Routing == "") {
+				l.budget = a.BudgetSpan(m)
+			}
 			// A group first weighs its pooled members as usual. Keep
 			// each provider's reset window for the subsequent promotion
 			// of its eligible accounts, using the same quota reading.
@@ -3059,12 +3063,6 @@ func weighSeats(p provider.Provider, cs []candidate, wg weighing, now time.Time,
 			Left:  l.bal, LeftIn: l.balIn, Spent: spentRest(c), Lead: c.p.UseFirst}
 	}
 	routed.Unlock()
-	if st.ByUse {
-		wg.tokens = map[string]float64{}
-		for i, c := range cs {
-			wg.tokens[c.rest] = seats[i].Tokens
-		}
-	}
 	if st.ByFree {
 		// only a routing that weighs by it pays for working it out: it
 		// reads each candidate's provider list (provider.FreeModel)
@@ -3133,9 +3131,25 @@ func weighSeats(p provider.Provider, cs []candidate, wg weighing, now time.Time,
 		}
 	}
 	order := resetPriorityOrder(p, st, cs, seats, wg)
+	var bands []int
+	if p.Routing == "" {
+		bands = quotaFirst(p, order, cs, seats, wg)
+	}
+	if st.ByUse || bands != nil {
+		wg.tokens = make(map[string]float64, len(cs))
+		for i, c := range cs {
+			if st.ByUse || bands[i] != 0 {
+				wg.tokens[c.rest] = seats[i].Tokens
+			}
+		}
+	}
 	out := make([]candidate, 0, len(cs))
 	for _, i := range order {
-		out = append(out, cs[i])
+		c := cs[i]
+		if bands != nil {
+			c.quotaBand = bands[i]
+		}
+		out = append(out, c)
 	}
 	cs = out
 	if st.Exact {

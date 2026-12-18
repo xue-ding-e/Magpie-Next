@@ -69,6 +69,8 @@ type candidate struct {
 	// rank is its place in its provider's own list of accounts or keys,
 	// the order the provider's page shows and a drag sets (#217)
 	rank int
+	// quotaBand identifies accounts compared by remaining share in this pool.
+	quotaBand int
 	// capped is set on an account left out as held at its usage cap
 	capped *capHold
 	// noURL is the protocol its provider's keys are all set to that the

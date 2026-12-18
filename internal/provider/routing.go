@@ -571,6 +571,20 @@ func (a Allowance) For(model string, now time.Time) (used float64, renews []time
 	return used, renews
 }
 
+// BudgetSpan is the length of the longest budget that counts the model.
+// Zero leaves a short rate cap or an unknown cycle out of comparisons
+// between accounts on the same cycle.
+func (a Allowance) BudgetSpan(model string) time.Duration {
+	model = strings.ToLower(model)
+	var span time.Duration
+	for _, l := range a {
+		if l.Span >= budgetSpan && l.Span > span && l.applies(model) {
+			span = l.Span
+		}
+	}
+	return span
+}
+
 // CapUsed is For's share over the windows that count model other than a
 // budget known to run a day or longer: a rate cap (the five hours), or a
 // window that doesn't say how long it runs. Smart and Use before expiry

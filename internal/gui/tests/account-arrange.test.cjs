@@ -37,6 +37,9 @@ function fixture() {
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/providers") return json(providers);
     if (url.pathname === "/api/groups") return json({ groups: [] });
+    // Window activity and the bodyless page-away notification on reload
+    // are independent of editor writes, including during text selection.
+    if (url.pathname === "/api/update/using" || url.pathname === "/api/page-away") return json({});
     if (url.pathname === "/api/login/usage") return json(Object.fromEntries(logins.map((l, i) => [l.user, { windows: Array.from({ length: i % 3 + 1 }, () => ({ label: "Weekly", used: 10, limit: 100 })) }])));
     if (request.method() === "POST" && url.pathname.startsWith("/api/")) {
       const body = request.postDataJSON();
