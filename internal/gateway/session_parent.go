@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 func isTitleKind(kind string) bool {
@@ -34,8 +36,8 @@ func isPredictionKind(kind string) bool {
 }
 
 // Codex projects turn metadata into headers, but its canonical transport is
-// client_metadata in the Responses body. Read only identity fields; never keep
-// prompts or the rest of the metadata in the trace.
+// client_metadata in the Responses body. Keep only identity fields and
+// the persistent-mode flag, never the full metadata or prompt.
 type sessionMetadata struct {
 	Turn         string `json:"turn_id"`
 	Thread       string `json:"thread_id"`
@@ -43,6 +45,15 @@ type sessionMetadata struct {
 	Parent       string `json:"parent_thread_id"`
 	Forked       string `json:"forked_from_thread_id"`
 	Installation string `json:"installation_id"`
+	Persistent   bool   `json:"-"`
+}
+
+func (m *sessionMetadata) readTurn(raw []byte) bool {
+	if json.Unmarshal(raw, m) != nil {
+		return false
+	}
+	m.Persistent = gjson.GetBytes(raw, "reasoning_effort").Str == persistentMode
+	return true
 }
 
 func requestSessionMetadata(h http.Header, body []byte) sessionMetadata {
@@ -59,7 +70,7 @@ func requestSessionMetadata(h http.Header, body []byte) sessionMetadata {
 			if json.Unmarshal(raw, &text) == nil {
 				raw = []byte(text)
 			}
-			if json.Unmarshal(raw, &m) == nil {
+			if m.readTurn(raw) {
 				return m
 			}
 		} else if len(metadata) > 0 {
@@ -80,7 +91,7 @@ func requestSessionMetadata(h http.Header, body []byte) sessionMetadata {
 	}
 	projectedTurn := m.Turn
 	m = sessionMetadata{}
-	if json.Unmarshal([]byte(h.Get("x-codex-turn-metadata")), &m) != nil {
+	if !m.readTurn([]byte(h.Get("x-codex-turn-metadata"))) {
 		return sessionMetadata{Turn: projectedTurn}
 	}
 	if projectedTurn != "" {

@@ -4049,7 +4049,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		capture.tools = tools
 	}
 	tierAsked := bodyTier(from, body) // the service tier the client asked for (#1784)
-	tr := s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(from, plain), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, call.Agent), TitleLink: link, Pinned: pinnedName(pin), Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, call.Agent, plain, body), LastConvs: dshLastConvs(call.Agent, body), ParentSession: titleParentSession(r.Header, metadata, call.Kind), Kind: call.Kind, For: call.For, Model: call.Model, Effort: requestEffort(from, body), Tier: tierAsked, Provider: p.ID, Group: group, Rule: hit, Nested: nested, SealedTask: sealedTask, LeadAccount: leadAccount, Compaction: compactionWho(checkpoint), Subagent: subagent, Moved: moved, SubagentEffort: subagentEffort, Sub: subOf(r.Header), SubagentID: subagentID, Affinity: shown, Order: pl.order, Left: append(slices.Clip(pl.left), smallW...)})
+	tr := s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(from, plain), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, call.Agent), TitleLink: link, Pinned: pinnedName(pin), Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, call.Agent, plain, body), LastConvs: dshLastConvs(call.Agent, body), ParentSession: titleParentSession(r.Header, metadata, call.Kind), Kind: call.Kind, For: call.For, Model: call.Model, Effort: metadata.reasoningMode(from, body, requestEffort(from, body)), Tier: tierAsked, Provider: p.ID, Group: group, Rule: hit, Nested: nested, SealedTask: sealedTask, LeadAccount: leadAccount, Compaction: compactionWho(checkpoint), Subagent: subagent, Moved: moved, SubagentEffort: subagentEffort, Sub: subOf(r.Header), SubagentID: subagentID, Affinity: shown, Order: pl.order, Left: append(slices.Clip(pl.left), smallW...)})
 	if watched != nil {
 		watched.routeID = tr.ID
 	}
@@ -4842,8 +4842,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		} else if quiet {
 			attemptBody, picked = withoutReasoningAsk(from, attemptBody), false
 		}
-		// the reasoning the model is asked for, whoever chose it
-		sent = sentEffort(from, attemptBody, c.p, c.model)
+		// Compare and report the mode the account lists. Only wire names
+		// and the vendor's literal refusal use the underlying field.
+		wireLevel := sentEffort(from, attemptBody, c.p, c.model)
+		sent = metadata.reasoningMode(from, attemptBody, wireLevel)
 		if !takesEffort(c, sent) {
 			if j := effortMate(cands[i+1:], c, sent); j >= 0 {
 				// its plan doesn't take this level, which another account
@@ -5228,7 +5230,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// the reset spent for it before it was asked
 			try.Reset, resetFirst = resetFirst, nil
 		}
-		asName := provider.SentNameOnIn(wiresOf(r.Context()), c.p.ID, accountAgent(c.p), c.model, sent)
+		asName := provider.SentNameOnIn(wiresOf(r.Context()), c.p.ID, accountAgent(c.p), c.model, wireLevel)
 		wentAs = wireName(c.model, at.model, asName)
 		try.Wire = wentAs
 		try.Entry, try.EntryWhy = entryOf()
@@ -5725,7 +5727,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			continue
 		}
 		if c.p.Account != nil && !hw.passing && hw.code() >= 400 && hw.code() < 500 && modelTakes(c, sent) {
-			if takes, ok := effortRefused(hw.errBody(), sent); ok {
+			if takes, ok := effortRefused(hw.errBody(), wireLevel); ok {
 				// the account's plan doesn't take the level, which the
 				// model has (#520: a Free ChatGPT account, gpt-6-luna at
 				// high): another account is asked, and this one doesn't
@@ -6786,9 +6788,9 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	}
 	// a backend that only streams gets a non-streaming request translated
 	// (the provider is always streamed on that path) rather than relayed,
-	// except a plugin's on Responses, which is relayed streamed and given
-	// back whole (gathers)
-	relayable := slices.Contains(s.usable(p, model), from) && (p.Account == nil || !p.Account.Stream || streamOf(body) || gathers(p, from, body))
+	// except native Responses requests that must keep their tools and
+	// settings, which are relayed streamed and given back whole (gathers)
+	relayable := slices.Contains(s.usable(p, model), from) && (p.Account == nil || !p.Account.Stream || streamOf(body) || gathers(p, from, r.Header, body))
 	relay := relayable
 	// a subagent's task its lead sealed (#1109) is lost by a translation,
 	// as a native compaction is (#1099): responsesParts reads an
@@ -7792,7 +7794,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// Codex's compaction_trigger, streamed, and gathered into the
 	// response.compaction (responses_compact.go, #7285)
 	byTrigger := proto == provider.Responses && unaryCompact(r) && compactsByTrigger(p)
-	if gathers(p, proto, body) || byTrigger {
+	if gathers(p, proto, r.Header, body) || byTrigger {
 		gather = &gathered{h: http.Header{}, status: http.StatusOK, capped: int(topGet(body, "max_output_tokens").Int())}
 		if byTrigger {
 			gather.compact, gather.kept = true, compactKept(body)

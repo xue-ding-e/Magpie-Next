@@ -135,6 +135,37 @@ preserved. The Codex compaction-replay conversion also decodes tool outputs with
 `UseNumber` so a rewritten summary does not round unrelated nested integers or
 reject large exponent forms.
 
+### Codex persistent reasoning
+
+Codex 0.177.1 sends a Responses Lite persistent turn with
+`reasoning.effort="disabled"` and `reasoning_effort="persistent"` in
+`client_metadata["x-codex-turn-metadata"]` or the corresponding HTTP header.
+The former disables the fixed level. [Turn metadata](../../internal/gateway/session_parent.go)
+identifies the mode. Only the combination earns the label. A clock tool or
+an instruction in the conversation alone is insufficient. An explicit
+fixed level, including a configuration update, keeps its own label.
+
+[`reasoningMode`](../../internal/gateway/codex_persistent.go) reports
+`persistent` in the route, attempts and usage ledger for both a native
+sign-in and a routed account. The account's advertised levels and refusal
+cache use that name. The [gateway](../../internal/gateway/gateway.go)
+matches a refusal against the literal field sent to the vendor. Another
+eligible account can take over without lowering the level. Magpie leaves
+the native request's effort, clock, instruction text and turn metadata intact.
+Per-item desktop bookkeeping is still stripped as described above.
+Magpie skips fixed-effort updates for this turn. Old records lack
+the evidence to relabel a bare `disabled` and stay unchanged.
+
+The [public Responses format](https://developers.openai.com/api/docs/guides/persistent-reasoning)
+uses `reasoning.experimental.persistent.deadline="24h"` with no fixed
+level. When a caller asks for a single response from a streaming Codex
+account, [`gathers`](../../internal/gateway/gathered.go) relays persistent
+requests and assembles the reply so translation cannot drop the deadline
+and clock. This applies the relevant part of [upstream 899fd170a](https://github.com/yetone/magpie/commit/899fd170a9410645fc2eb531af56ce8dd6531602)
+without advancing the full upstream baseline.
+Run `go test -tags nogui ./internal/gateway -run '^TestCodexPersistent'`
+for the [regressions](../../internal/gateway/codex_persistent_test.go).
+
 An accepted subagent model replacement gives the Routing request, stage,
 panel, replay and context heading the latest attempt's model, including a
 fallback. Before an attempt, those labels show the selected replacement.

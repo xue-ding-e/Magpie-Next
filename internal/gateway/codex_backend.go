@@ -1354,7 +1354,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		}
 		model := modelOf(body)
 		kept.model = model // only a turn is kept alive (overload)
-		effort = requestEffort(provider.Responses, body)
+		effort = metadata.reasoningMode(provider.Responses, body, requestEffort(provider.Responses, body))
 		// the service tier the body goes out at, on the route and on each
 		// of its tries as the accounts loop's tries say it, so the Routing
 		// page's row tells a /fast turn (priority) apart (Anotiaww on X)
