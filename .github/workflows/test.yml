@@ -197,6 +197,11 @@ jobs:
             TestCodexBareByteCapCanCompactAndResume \
             TestCodexNativeByteCapRetriesExplicitCompaction \
             TestCodexSocketByteCapSignalsClient \
+            TestCodexPersistentSocket \
+            TestCodexPersistentAccounts \
+            TestCodexPersistentWholeResponse \
+            TestCodexPersistentMarkers \
+            TestCodexPersistentNoEffortUpdate \
             TestCodexRelayPassesOwnTurnOn
           run_exact ./internal/sessions \
             TestPortCodexRolloutsRevisitsShortPaginatedSummary \
