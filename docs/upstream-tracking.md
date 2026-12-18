@@ -19,6 +19,8 @@ Magpie Next 的发布仓库是 [xue-ding-e/Magpie-Next](https://github.com/xue-d
 
 ## 1. 固定上游和 Next 主线
 
+在本项目说“预演上游”“同步上游”“处理上游冲突”或“接手更新”，代理从[项目技能](../.agents/skills/magpie-next-upstream-sync/SKILL.md)选择相应步骤。本机按需接手，定时任务由 GitHub Actions 运行。预演的 `manual review` 即使显示运行成功，仍需处理冲突或控制文件。
+
 Next 在 `main` 上按下表调度上游同步。Actions 的 cron 使用 UTC。[上游跟踪工作流](../.github/workflows/next-upstream.yml)
 
 | 北京时间（UTC+8） | cron（UTC） | 动作 |
@@ -82,20 +84,19 @@ CANDIDATE_DIR=../magpie-next-candidate
 CANDIDATE_BRANCH="codex/next-$UPSTREAM_TAG"
 ~~~
 
-**接手已有 pin**时，从含上一轮基线记录的 Next main 创建工作树。以上一轮官方 commit 到本次目标的完整差异为清单，将上游改动应用到 Next。最终解决结果和新的基线记录一起提交，以该 Next main 为父。
+**接手已有 pin**时，从最新的 Next main 创建独立干净工作树。先核实当前 main 和 pin 起点的关系。用 main 上的脚本重建预演使用的同一棵三方树。以下命令只改本地工作树和索引，不推送、发包或移动远端 pin。未固定批次时要显式传入已核实的官方标签。
 
 ~~~bash
 BASE_SHA=$(git show "$MAIN_SHA:build/next-upstream.json" | jq -er .commit)
 git merge-base --is-ancestor "$BASE_SHA" "$UPSTREAM_SHA"
 git worktree add -b "$CANDIDATE_BRANCH" "$CANDIDATE_DIR" "$MAIN_SHA"
 git diff --name-status "$BASE_SHA" "$UPSTREAM_SHA"
-if ! git diff --binary --full-index "$BASE_SHA" "$UPSTREAM_SHA" -- |
-  git -C "$CANDIDATE_DIR" apply --3way --index; then
-  git -C "$CANDIDATE_DIR" status --short
-fi
+(cd "$CANDIDATE_DIR" && python -I -B -X utf8 build/next-upstream.py prepare --tag "$UPSTREAM_TAG")
+git -C "$CANDIDATE_DIR" ls-files -u
+git -C "$CANDIDATE_DIR" diff --cached --stat
 ~~~
 
-按完整差异核对补丁实际应用的路径，逐项处理冲突和发布控制文件。解决后继续下方的候选审查。
+`prepare` 仅接受独立、干净且 HEAD 与远端 main 一致的工作树。非冲突改动已暂存。冲突文件在工作区保留 Git 的冲突标记，索引的 1、2、3 阶段依次是上次完整官方基线、当前社区父提交和本批官方版本。增删冲突可能缺少其中一侧。恢复后直接从 `git ls-files -u` 续做，保留已解路径。对比完整差异，审查控制文件后再执行候选脚本。除发布控制外，`.agents/`、`.codex/` 和各层的 `AGENTS.md`、`CLAUDE.md` 变更也会转人工确认。工具不会替维护者推进基线，解决后按下方步骤记录最终树的清单和官方来源。
 
 **人工首次引入完整基线**时，可以先从第 1 节固定的官方树制作快照。以下命令在独立工作树中把 Next main 设为快照的唯一父提交，提交说明记录官方仓库、commit 和 tree。
 

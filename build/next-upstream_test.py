@@ -208,6 +208,57 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(sync.refs("origin", sync.CANDIDATES + "*"))
         self.assertEqual(git(self.origin, "rev-parse", "main"), self.initial)
 
+    def test_project_instructions_require_review(self):
+        for n, path in enumerate(("AGENTS.md", ".agents/skills/magpie-next-upstream-sync/SKILL.md"), 2):
+            with self.subTest(path=path):
+                self.official(n, path)
+                self.assertIn(path, self.invoke("preview"))
+        self.assertFalse(sync.refs("origin", sync.PINS + "*"))
+        self.assertEqual(git(self.origin, "rev-parse", "main"), self.initial)
+
+    def test_prepare_recovers_pinned_conflict_and_keeps_resolution_next_time(self):
+        put(self.dev, "main.go", "// Next owns this line\n")
+        parent = save(self.dev, "Next change")
+        git(self.dev, "push", "-q", "origin", "main")
+        put(self.up, "side.go", "// alongside the conflict\n")
+        second = self.official(2, "main.go")
+        with self.assertRaises(SystemExit):
+            self.invoke("integrate")
+        third = self.official(3, "later.go")
+        with self.assertRaisesRegex(ValueError, "linked worktree"):
+            self.invoke("prepare")
+        folder = self.root / "review"
+        git(self.dev, "worktree", "add", "--detach", "-q", str(folder), parent)
+        with contextlib.chdir(folder):
+            put(folder, "untracked", "keep")
+            with self.assertRaisesRegex(ValueError, "clean"):
+                self.invoke("prepare")
+            self.assertEqual((folder / "untracked").read_text(), "keep")
+            (folder / "untracked").unlink()
+            self.assertIn(second, self.invoke("prepare"))
+            self.assertIn("<<<<<<<", (folder / "main.go").read_text())
+            self.assertEqual(git(folder, "show", ":1:main.go"), "package main")
+            self.assertEqual(git(folder, "show", ":2:main.go"), "// Next owns this line")
+            self.assertEqual(git(folder, "show", ":3:main.go"), "// official change 2")
+            self.assertEqual(git(folder, "show", ":side.go"), "// alongside the conflict")
+            self.assertFalse((folder / "later.go").exists())
+            self.assertEqual(git(folder, "show", ":" + sync.STATE), git(folder, "show", "HEAD:" + sync.STATE))
+            self.assertEqual(git(self.origin, "rev-parse", "main"), parent)
+            self.assertFalse(self.runs)
+            put(folder, "main.go", "// keep both changes\n")
+            with self.assertRaisesRegex(ValueError, "clean"):
+                self.invoke("prepare")
+            self.assertEqual((folder / "main.go").read_text(), "// keep both changes\n")
+            target = sync.resolve_tag("v0.1.2")
+            put(folder, sync.STATE, json.dumps(dict(target, ui_tests=1)) + "\n")
+            resolved = save(folder, "Review and record the second release")
+            tree, issues = sync.candidate_tree(resolved, second, sync.resolve_tag("v0.1.3"))
+            self.assertEqual(issues, [])
+            self.assertEqual(git(folder, "show", tree + ":main.go"), "// keep both changes")
+            self.assertEqual(git(folder, "show", tree + ":later.go"), "// official change 3")
+            self.assertEqual(json.loads(git(folder, "show", tree + ":" + sync.STATE))["commit"], third)
+        git(self.dev, "worktree", "remove", str(folder))
+
     def test_callback_checks_the_run_before_promotion_and_dispatch_recovery(self):
         self.official(2)
         self.invoke("integrate")

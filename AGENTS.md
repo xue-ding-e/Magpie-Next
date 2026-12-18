@@ -13,6 +13,16 @@ Write and review changes against the [code standards](docs/code-standards.md).
 
 ## Next builds and installation
 
+For Next source updates, read the project skill
+[`magpie-next-upstream-sync`](.agents/skills/magpie-next-upstream-sync/SKILL.md).
+“只查版本” and “预演上游” are read-only. “同步上游”, “跟进官方”,
+“处理上游冲突”, “接手更新” and “修复发包” select the relevant stage of
+that workflow. Preserve the current official pin, resolve routine conflicts
+from the three inputs and verify Next behavior. For a standalone bug, check
+the pinned and newer upstream implementations before porting a fix.
+Keep the last full baseline unchanged for a partial port. Repository
+tracking runs in GitHub Actions. Local handoff starts on user request.
+
 For upstream maintenance and Windows release delivery, follow the
 [Next release runbook](docs/upstream-tracking.md). Pin one batch, keep
 Git history linear, validate locally on the current OS, and use GitHub

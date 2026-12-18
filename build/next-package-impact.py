@@ -11,6 +11,7 @@ GO_SOURCE=re.compile(rb'(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3))
 TESTDATA=re.compile(rb'(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3))/(?:[A-Za-z0-9_-]+/)*testdata/.+\Z')
 DOC=re.compile(rb'docs/subsystems/[A-Za-z0-9_-]+\.md\Z')
 DOCS={b'README.md',b'README.zh-CN.md',b'internal/gui/tests/README.md',
+      b'.agents/skills/magpie-next-upstream-sync/SKILL.md',
       b'AGENTS.md',b'CLAUDE.md',b'LESSONS.md',b'.gitignore',
       b'docs/code-standards.md',b'docs/contributors.md',b'docs/integrating.md',
       b'docs/reference.md',b'docs/session-relocation.md',b'docs/upstream-tracking.md',

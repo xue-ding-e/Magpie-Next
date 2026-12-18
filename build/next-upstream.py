@@ -80,22 +80,60 @@ def push_new(commit, ref):
         raise ValueError("Remote branch already contains different work: " + ref)
 
 
-def candidate_tree(main, base, target):
+def merge_result(main, base, target):
     # --merge-base supplies the last official commit despite Next's linear history.
-    out = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages",
+    out = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages",
                           "-z", "--merge-base=" + base, main, target["commit"]], stdout=subprocess.PIPE)
     if out.returncode not in (0, 1):
         out.check_returncode()
     entries = out.stdout.rstrip(b"\0").split(b"\0")
-    if out.returncode == 1:
-        paths = [os.fsdecode(p) for p in entries[1:] if p]
-        return None, ["Text or tree conflicts", *paths]
     merged = entries[0].decode()
     if not re.fullmatch(SHA, merged):
         raise ValueError("Invalid tree from Git")
+    stages = entries[1:]
+    if bool(stages) != bool(out.returncode) or any(
+            not re.fullmatch(rb"[0-7]{6} [a-f0-9]{40} [123]\t.+", entry, re.S) for entry in stages):
+        raise ValueError("Invalid conflict stages from Git")
+    return merged, stages
+
+
+def conflict_paths(stages):
+    return list(dict.fromkeys(entry.split(b"\t", 1)[1] for entry in stages))
+
+
+def prepare_review(main, base, target):
+    # A local handoff only. Never write the primary checkout or replace a
+    # prior resolution. Git's two-tree checkout also checks for local edits.
+    if (git("rev-parse", "--absolute-git-dir").strip() ==
+            git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()):
+        raise ValueError("Prepare requires a separate linked worktree")
+    if (git("status", "--porcelain", "--ignored", "-z") or
+            refs("origin", "refs/heads/main").get("refs/heads/main") != main):
+        raise ValueError("Prepare requires a clean worktree at the current Next main")
+    tree, stages = merge_result(main, base, target)
+    paths = conflict_paths(stages)
+    # The merge tree contains Git's working copies with conflict markers.
+    # Restore its exact stages, including adds, deletes and renamed paths.
+    git("read-tree", "-m", "-u", main, tree)
+    if paths:
+        remove = [b"0 " + b"0" * 40 + b"\t" + path for path in paths]
+        git("update-index", "-z", "--index-info", data=b"\0".join(remove + stages) + b"\0")
+    recovered = git("ls-files", "-u", "-z").split(b"\0")[:-1]
+    if sorted(recovered) != sorted(stages):
+        raise ValueError("Recovered index differs from the reviewed conflict stages")
+    report("local review", f"Next `{main}` · base `{base}` · {target['tag']} `{target['commit']}`",
+           f"Official tree `{target['tree']}` · {len(paths)} unresolved paths",
+           "Review the staged delta and repository controls. Record the new baseline after resolution.")
+
+
+def candidate_tree(main, base, target):
+    merged, stages = merge_result(main, base, target)
+    if stages:
+        return None, ["Text or tree conflicts", *map(os.fsdecode, conflict_paths(stages))]
     changes = git("diff", "--name-only", "--no-renames", "-z", main, merged, "--").split(b"\0")
     # A candidate cannot replace the workflows or scripts that validate and promote it.
-    controls = [os.fsdecode(p) for p in changes if p.startswith((b".github/", b"build/")) or
+    controls = [os.fsdecode(p) for p in changes if p.startswith((b".github/", b"build/", b".agents/", b".codex/")) or
+                p.rsplit(b"/", 1)[-1] in (b"AGENTS.md", b"CLAUDE.md") or
                 p in (b".gitmodules", b".gitattributes", b"Makefile", b"Dockerfile")]
     if controls:
         return None, ["Release or repository controls need review", *controls]
@@ -285,10 +323,10 @@ def validated(mode, branch, commit):
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["preview", "integrate", "finish"])
+    parser.add_argument("mode", choices=["preview", "prepare", "integrate", "finish"])
     parser.add_argument("--tag", default="")
     args = parser.parse_args()
-    write = args.mode != "preview"
+    write = args.mode in ("integrate", "finish")
     main = oid("rev-parse", "HEAD")
     if write and (os.getenv("GITHUB_REPOSITORY") != NEXT or os.getenv("GITHUB_REF") != "refs/heads/main"
                   or refs("origin", "refs/heads/main").get("refs/heads/main") != main):
@@ -302,6 +340,8 @@ def run():
     pin = next(iter(pins), "")
     if not pin and args.mode == "finish":
         return
+    if args.mode == "prepare" and not pin and not args.tag:
+        raise ValueError("Prepare needs an existing pin or an explicit official tag")
     tag = args.tag
     if pin:
         match = re.fullmatch(re.escape(PINS) + "(" + TAG + ")-(" + SHA + ")", pin)
@@ -346,13 +386,18 @@ def run():
         return
     if not descends(base["commit"], target["commit"]):
         raise ValueError("Official history diverged from the recorded source")
+    if args.mode == "prepare":
+        prepare_review(main, base["commit"], target)
+        return
     if not pin and args.mode == "integrate":
         pin = PINS + target["tag"] + "-" + target["commit"]
         push_new(main, pin)
         pins[pin] = main
     tree, conflicts = candidate_tree(main, base["commit"], target)
     if conflicts:
-        report("manual review", source, "", *["    " + p for p in conflicts])
+        report("manual review", source,
+               "Use $magpie-next-upstream-sync in a fresh linked worktree to recover this batch.",
+               "", *["    " + p for p in conflicts])
         if args.mode == "integrate":
             raise SystemExit(1)
         return
