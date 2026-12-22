@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"log"
 	"path/filepath"
 	"strings"
 
@@ -40,6 +41,10 @@ func ConnectCodexTwins() {
 	}
 	for _, d := range wslDistros() {
 		k := wslKindOf("codex")
+		if codexDesktopTwin(d) {
+			cleanupCodexDesktopTwin(d)
+			continue
+		}
 		if !d.Running || !k.found(d) {
 			continue
 		}
@@ -62,6 +67,39 @@ func ConnectCodexTwins() {
 		}
 		stash(map[string]string{mark: "1"})
 	}
+}
+
+// codexDesktopTwin is ChatGPT/Codex Desktop's private WSL runtime. It can
+// have ~/.codex and a bundled Codex binary without being a WSL agent the user
+// installed. A real distro Codex binary is allowed to use the normal path.
+func codexDesktopTwin(d distro) bool {
+	return d.Has["bundled:codex-desktop"] && !d.Has["bin:codex"]
+}
+
+// cleanupCodexDesktopTwin removes only the wiring this file auto-connected
+// before the private runtime was excluded. User-owned WSL Codex settings are
+// left alone, and the marker is cleared only after a successful cleanup.
+func cleanupCodexDesktopTwin(d distro) {
+	id := "codex@wsl:" + d.Name
+	mark := id + codexTwinAutoKey
+	if stashLoad()[mark] != "1" {
+		return
+	}
+	a := wslAgent(wslKindOf("codex"), d)
+	if a.Wired() {
+		if err := a.Disconnect(); err != nil {
+			log.Printf("codex: couldn't remove automatic wiring from Codex Desktop's WSL runtime %s: %v", d.Name, err)
+			return
+		}
+	}
+	// Disconnect normally keeps this table for threads started through
+	// magpie. This runtime was connected automatically and is private to the
+	// desktop app, so its leftover table is redundant once the wiring is gone.
+	if err := edit.DelTOMLTable(a.Path, "model_providers."+magpieID); err != nil {
+		log.Printf("codex: couldn't remove the private runtime's magpie provider table in %s: %v", d.Name, err)
+		return
+	}
+	forget(mark, id+disconnectedKey, id+".reconnect", id+".connect.was")
 }
 
 // codexTwinHasOwn is whether the distro's Codex config names a provider or a

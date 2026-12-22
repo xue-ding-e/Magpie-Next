@@ -46,6 +46,18 @@ The Codex gateway effort picker gets its options for a stopped WSL
 distribution from Magpie's model catalog. It can display the available
 efforts without opening the distribution's Codex configuration.
 
+ChatGPT/Codex Desktop's private WSL runtime is excluded from the WSL agent
+list. The probe recognizes its bundled Linux binary under
+`~/.local/share/codex/desktop-cli` and does not treat the runtime's `~/.codex`
+as a user-installed Codex. A real Codex binary installed in the same distro
+still qualifies. If an older Magpie auto-connected the private runtime,
+`ConnectCodexTwins` removes only that recorded automatic wiring and leaves
+user-owned Codex settings alone. The guards are
+`TestWSLProbeMarksCodexDesktopRuntime`,
+`TestConnectCodexTwinsDoesNotCreateCodexDesktopConfig` and
+`TestConnectCodexTwinsSkipsAndCleansCodexDesktopRuntime` in
+[`wsl_codex_desktop_test.go`](../../internal/agent/wsl_codex_desktop_test.go).
+
 In the Codex subscription's **Model settings**, **Codex Ultra effort** chooses
 the concrete level Ultra selects for that model in Magpie's local Codex
 catalogs. Use `magpie model ultra-effort codex/<model> <level>` from the CLI,

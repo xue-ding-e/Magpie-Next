@@ -477,6 +477,13 @@ var wslKinds = []wslKind{
 	// the probe looks in ~/.local/bin, where its installer puts it
 	{id: ScienceID, name: scienceName, dir: ".claude-science", bin: "claude-science", in: scienceIn, ownNotice: true},
 	{id: "codex", name: "Codex", dir: ".codex", bin: "codex", in: codexIn,
+		// ChatGPT/Codex Desktop keeps its bundled Linux runtime in this
+		// distro. Its ~/.codex is an app-private home, not a user-installed
+		// WSL Codex. A real distro Codex binary still wins when both are
+		// present.
+		accept: func(d distro) bool {
+			return !d.Has["bundled:codex-desktop"] || d.Has["bin:codex"]
+		},
 		restart: newNotice("{agent} in WSL {distro} builds its model list at start-up — restart it, the app-server its sessions share ({command} there) and the Codex app's WSL connection to see this."),
 		asleep: func(key string) func(map[string]string) []Option {
 			switch key {
@@ -942,6 +949,12 @@ func wslFound(d distro) bool {
 // there, or the Copilot CLI's folder, whose sign-in it reads (#723), or
 // the Antigravity app's data, whose sessions it reads.
 func wslKept(d distro) bool {
+	// Keep a private Codex Desktop runtime for one cleanup pass when an older
+	// Magpie already auto-connected it. Once cleanup drops the marker, the
+	// runtime is forgotten on the next probe and never becomes an agent row.
+	if d.Has["bundled:codex-desktop"] && !d.Has["bin:codex"] {
+		return stashShared()["codex@wsl:"+d.Name+codexTwinAutoKey] == "1"
+	}
 	return wslFound(d) || d.Has["dir:"+wslCopilotDir] ||
 		slices.ContainsFunc(wslAntigravityDirs, func(dir string) bool { return d.Has["dir:"+dir] })
 }
@@ -1987,11 +2000,12 @@ func wslList(args ...string) (names []string, ok bool) {
 	return parseDistros(b), true
 }
 
-// wslProbeVersion is that of wslProbeScript(): 2 says where each command is,
-// so one from Windows' drives isn't taken for the distro's own.
+// wslProbeVersion is that of wslProbeScript(): 3 also identifies Codex
+// Desktop's bundled Linux runtime, so its private WSL home isn't treated as
+// a user-installed Codex.
 // (wslinfo's networking mode came without a new version: a probe that
 // didn't ask leaves Net "", read as .wslconfig says, as before.)
-const wslProbeVersion = 2
+const wslProbeVersion = 3
 
 // wslProbeScript() prints the distro's home, what of each of wslKinds it
 // has (each command with where it is), where Windows' drives are mounted,
@@ -2052,6 +2066,10 @@ var wslProbeScript = sync.OnceValue(func() string {
 		}
 	}
 	s += `[ -d "$HOME/` + wslCopilotDir + `" ] && echo dir:` + wslCopilotDir + `; `
+	// Codex Desktop's WSL connection runs a bundled Linux binary from this
+	// folder. It also leaves ~/.codex behind, which would otherwise make the
+	// app's private home look like a user-installed WSL Codex.
+	s += `for p in "$HOME/.local/share/codex/desktop-cli/public"/runtime-*/codex; do [ -x "$p" ] && { echo bundled:codex-desktop; break; }; done; `
 	for _, dir := range wslAntigravityDirs {
 		s += `[ -d "$HOME/` + dir + `" ] && echo dir:` + dir + `; `
 	}
@@ -2183,6 +2201,8 @@ func parseProbe(name, out string) *distro {
 			if !slices.Contains(d.OmpProfiles, name) {
 				d.OmpProfiles = append(d.OmpProfiles, name)
 			}
+		case "bundled":
+			d.Has[l] = true
 		}
 	}
 	if !strings.HasPrefix(d.Home, "/") {
