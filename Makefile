@@ -14,7 +14,6 @@ LDFLAGS  = -s -w -X main.version=$(VERSION)
 # Source builds always select the Next updater. Release recipes retain explicit tags.
 TAGS     = production
 APP_TAGS = $(TAGS) next
-CLI_TAGS = nogui next
 # Tags every build of the binary takes. grpcnotrace: sigstore's Rekor v2
 # client links gRPC, whose request tracing (golang.org/x/net/trace) renders
 # its /debug pages with html/template. A reachable template Execute calls
@@ -98,7 +97,7 @@ build:
 	$(OVERLAY) go build $$F -tags "$(APP_TAGS) $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
 
 cli:
-	$(OVERLAY) CGO_ENABLED=0 go build $$F -tags "$(CLI_TAGS) $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
+	$(OVERLAY) CGO_ENABLED=0 go build $$F -tags "nogui next $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
 
 build-release: assets-pack
 	$(OVERLAY) $(LEANDEPS) $(HELPER) && go build $$M $$F -tags "$(APP_TAGS) packedassets packedhelper $(LEAN)" -trimpath -ldflags="$(LDFLAGS)" -o magpie .
@@ -185,7 +184,7 @@ release-cli: assets-pack conpty-pair
 		echo "  $$os/$$arch (cli)"; \
 		ld=""; [ $$os = android ] && ld="$(ANDROIDLD)"; \
 		ht=""; if [ $$os = darwin ] || [ $$os = linux ]; then GOOS=$$os GOARCH=$$arch $(HELPER) || exit 1; ht=packedhelper; fi; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "$(CLI_TAGS) packedassets conptypair $$ht $(LEAN)" -trimpath -ldflags="$(LDFLAGS) $$ld" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $$F -tags "nogui next packedassets conptypair $$ht $(LEAN)" -trimpath -ldflags="$(LDFLAGS) $$ld" -o dist/magpie-cli-$$os-$$arch$$ext . || exit 1; \
 	done
 
 # The desktop app for Windows: the system WebView2 needs no cgo, so both
