@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf16"
 
 	"github.com/yetone/magpie/internal/appdir"
@@ -42,6 +43,33 @@ import (
 // inherited. They count where they were first written. dsh has no command
 // that picks up a session by its id.
 
+// A wiring round checks these names even on a machine without dsh.
+// Keep only the last roots and their joined paths. Never keep a choice,
+// a file's contents or the result of Stat across calls.
+type dshPaths struct {
+	home, appData  string
+	nextLocation   string
+	desktopState   string
+	next, standard string
+}
+
+var lastDshPaths atomic.Pointer[dshPaths]
+
+func dshPathsFor(home, appData string) *dshPaths {
+	if p := lastDshPaths.Load(); p != nil && p.home == home && p.appData == appData {
+		return p
+	}
+	p := &dshPaths{
+		home: home, appData: appData,
+		nextLocation: filepath.Join(appData, "DSH NEXT", "home", "desktop-next-location.json"),
+		desktopState: filepath.Join(appData, "DSH Desktop", "data-directory", "state.json"),
+		next:         filepath.Join(home, ".dsh-next"),
+		standard:     filepath.Join(home, ".dsh"),
+	}
+	lastDshPaths.Store(p)
+	return p
+}
+
 // DshDir is dsh's folder: $DSH_HOME, else $DSH_NEXT_HOME,
 // then the custom data directory chosen in
 // DSH NEXT (<appData>/DSH NEXT/home/desktop-next-location.json) or DSH Desktop
@@ -67,9 +95,10 @@ func DshDirIn(goos, home, appData string, getenv func(string) string) string {
 	if d := strings.TrimSpace(getenv("DSH_NEXT_HOME")); d != "" {
 		return expandHomeFor(home, d)
 	}
+	paths := dshPathsFor(home, appData)
 	if appData != "" {
 		// DSH NEXT: <appData>/DSH NEXT/home/desktop-next-location.json -> {"home": "<abs>"}
-		if b, err := os.ReadFile(filepath.Join(appData, "DSH NEXT", "home", "desktop-next-location.json")); err == nil {
+		if b, err := os.ReadFile(paths.nextLocation); err == nil {
 			var loc struct {
 				Home string `json:"home"`
 			}
@@ -81,7 +110,7 @@ func DshDirIn(goos, home, appData string, getenv func(string) string) string {
 			}
 		}
 		// DSH Desktop (stable): <appData>/DSH Desktop/data-directory/state.json -> {"version":1,"activeHome":"<abs>"}
-		if b, err := os.ReadFile(filepath.Join(appData, "DSH Desktop", "data-directory", "state.json")); err == nil {
+		if b, err := os.ReadFile(paths.desktopState); err == nil {
 			var st struct {
 				Version    int    `json:"version"`
 				ActiveHome string `json:"activeHome"`
@@ -98,12 +127,11 @@ func DshDirIn(goos, home, appData string, getenv func(string) string) string {
 		return expandHomeFor(home, d)
 	}
 	if home != "" {
-		next := filepath.Join(home, ".dsh-next")
-		if fi, err := os.Stat(next); err == nil && fi.IsDir() {
-			return next
+		if fi, err := os.Stat(paths.next); err == nil && fi.IsDir() {
+			return paths.next
 		}
 	}
-	return filepath.Join(home, ".dsh")
+	return paths.standard
 }
 
 // expandHomeFor expands a leading tilde against home, as DSH_HOME and

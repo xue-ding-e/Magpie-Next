@@ -425,7 +425,10 @@ func DshAppHome(dir string) bool { return genBase(dshListFor(dir)) != "dsh" }
 
 // dshProfiles are the profiles' patch lists (dsh 0.1.5 on), web's first.
 func dshProfiles(dir string) []string {
-	profilesDir := filepath.Join(dir, "profiles")
+	return dshProfilesIn(filepath.Join(dir, "profiles"))
+}
+
+func dshProfilesIn(profilesDir string) []string {
 	entries, err := os.ReadDir(profilesDir)
 	if err != nil || len(entries) == 0 {
 		return nil
@@ -4071,6 +4074,14 @@ func dshPathUnder(suffix string) func(string) string {
 	}
 }
 
+// Each round visits all three homes. Give each its own last path so
+// they do not evict one another. The directory is still listed each time.
+var (
+	dshProfilePath        = dshPathUnder("profiles")
+	dshDesktopProfilePath = dshPathUnder("profiles")
+	dsbotProfilePath      = dshPathUnder("profiles")
+)
+
 // dshHomesRounds are a round for each dsh home magpie keeps wired: dsh's
 // own, DataElement's DSH Desktop, and DS Bot's, each running its own dsh
 // on a home of its own and reading its patch list live as dsh does.
@@ -4234,7 +4245,14 @@ func (r *dshRounds) once() string {
 		r.done = false
 		return ""
 	}
-	files := dshProfiles(dir)
+	profiles := dshProfilePath
+	switch list {
+	case dshDesktopID:
+		profiles = dshDesktopProfilePath
+	case dsbotID:
+		profiles = dsbotProfilePath
+	}
+	files := dshProfilesIn(profiles(dir))
 	if len(files) == 0 {
 		// no dsh: the catalog isn't built for nothing every round, ~34 MB
 		// of garbage a minute in a magpie at rest

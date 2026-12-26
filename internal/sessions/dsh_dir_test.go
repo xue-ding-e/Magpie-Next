@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -144,4 +145,43 @@ func TestDshDirInDshNext(t *testing.T) {
 	if got := DshDirIn("windows", other, "", getenv(nil)); got != filepath.Join(other, ".dsh") {
 		t.Fatalf("~/.dsh-next as a file = %q, want upstream default", got)
 	}
+}
+
+// Wiring and session discovery can inspect different roots at the same
+// time. Reuse paths only, even after the next directory goes away.
+func TestDshDirFollowsLiveRoots(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	home, appData := t.TempDir(), t.TempDir()
+	next := filepath.Join(home, ".dsh-next")
+	if err := os.Mkdir(next, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := DshDirIn(runtime.GOOS, home, appData, noEnv); got != next {
+		t.Fatalf("Next = %q, want %q", got, next)
+	}
+	if err := os.Remove(next); err != nil {
+		t.Fatal(err)
+	}
+	if got := DshDirIn(runtime.GOOS, home, appData, noEnv); got != filepath.Join(home, ".dsh") {
+		t.Fatalf("kept a removed directory: %q", got)
+	}
+
+	var wg sync.WaitGroup
+	for _, root := range []string{home, t.TempDir()} {
+		for _, cfg := range []string{appData, t.TempDir()} {
+			wg.Go(func() {
+				for range 50 {
+					paths := dshPathsFor(root, cfg)
+					if paths.next != filepath.Join(root, ".dsh-next") ||
+						paths.standard != filepath.Join(root, ".dsh") ||
+						paths.nextLocation != filepath.Join(cfg, "DSH NEXT", "home", "desktop-next-location.json") ||
+						paths.desktopState != filepath.Join(cfg, "DSH Desktop", "data-directory", "state.json") {
+						t.Errorf("paths for %q, %q came from another root", root, cfg)
+						return
+					}
+				}
+			})
+		}
+	}
+	wg.Wait()
 }
