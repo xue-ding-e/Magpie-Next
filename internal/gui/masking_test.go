@@ -72,6 +72,17 @@ func TestMaskingServiceSwitchKeepsSettings(t *testing.T) {
 	if got := settings.Load(); !masking.Wanted(got) || !reflect.DeepEqual(got, before) {
 		t.Fatal("resuming did not restore exactly the saved profile")
 	}
+	// Turning the local service back on must not enable a saved profile
+	// that the user had switched off independently.
+	before.MaskingOff = true
+	if err := settings.Save(before); err != nil {
+		t.Fatal(err)
+	}
+	set(`{"on":false}`, http.StatusOK)
+	set(`{"on":true}`, http.StatusOK)
+	if got := settings.Load(); masking.Wanted(got) || !reflect.DeepEqual(got, before) {
+		t.Fatal("resuming the service enabled the disabled profile")
+	}
 }
 
 // Settings → Privacy & Security reads what masking swapped: the summary, the records

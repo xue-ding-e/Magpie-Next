@@ -692,8 +692,8 @@ async function setMaskService(on) {
   }
 }
 
-// This machine's service switch also covers forced keys. The profile
-// switch below belongs to the saved masking rules.
+// This machine's service switch also covers forced keys. Resuming it
+// preserves the on/off choice in the masking profile.
 function renderMaskService(s, rowIn) {
   const list = $("#maskMasterList");
   if (!list) return;

@@ -122,7 +122,7 @@ function drawMaskCard() {
   // until the window's state is read, agents would show as their ids
   const s = maskSettings(), on = maskOn(s), paused = !!s.maskingPaused;
   const sum = maskSumDays === maskDays && load.done ? maskSum : null;
-  const key = JSON.stringify([document.documentElement.lang, maskDays, on, paused, s.redact, s.redactPersonal, sum, state?.agents?.length, (providers || maskProv)?.providers?.length]);
+  const key = JSON.stringify([document.documentElement.lang, maskDays, on, paused, s.maskingOff, s.redact, s.redactPersonal, sum, state?.agents?.length, (providers || maskProv)?.providers?.length]);
   if (key === maskDrawn && box.firstChild) return;
   maskDrawn = key;
   // it moves when it first has numbers to say, and for other days: not
@@ -136,7 +136,7 @@ function drawMaskCard() {
 
   const head = el("div", "msk-head"), words = el("div", "msk-title");
   words.append(el("h2", "", t("Kept from vendors")),
-    el("span", "msk-sub", on ? t("Masked on this computer before each request left it, and put back in each answer") : paused ? t("Masking is off: requests go to vendors as they are") : t("Nothing is masked yet")));
+    el("span", "msk-sub", on ? t("Masked on this computer before each request left it, and put back in each answer") : paused || s.maskingOff ? t("Masking is off: requests go to vendors as they are") : t("Nothing is masked yet")));
   const acts = el("div", "msk-acts");
   head.append(words, el("span", "grow"), acts);
   const set = el("button", "link", t("Settings") + " › " + $("#setTab-privacy").textContent);
@@ -210,10 +210,10 @@ function maskOffCard(box, paused) {
   const also = el("span", "msk-also");
   const link = el("button", "text", t("Settings › Privacy & Security"));
   link.type = "button";
-  link.onclick = (e) => openSettingsAt(e, "privacy", "#maskMasterRow");
+  link.onclick = (e) => openSettingsAt(e, "privacy", paused ? "#maskServiceRow" : "#maskMasterRow");
   also.append(el("span", "", t("You can also change it in")), link);
-  box.append(s, el("h2", "", paused ? t("Requests go to vendors as they are") : t("Nothing is masked yet")),
-    el("p", "", paused ? t("Turn masking back on to use your saved settings.") : t("Turned on, keys, passwords and tokens become placeholders before they leave this computer, and are put back in each answer. Emails and phone numbers too once Mask personal data is on. What each request had masked shows here.")),
+  box.append(s, el("h2", "", paused || profileOff ? t("Requests go to vendors as they are") : t("Nothing is masked yet")),
+    el("p", "", paused || profileOff ? t("Turn masking back on to use your saved settings.") : t("Turned on, keys, passwords and tokens become placeholders before they leave this computer, and are put back in each answer. Emails and phone numbers too once Mask personal data is on. What each request had masked shows here.")),
     action);
   if (!paused && !profileOff) box.append(service);
   box.append(also);

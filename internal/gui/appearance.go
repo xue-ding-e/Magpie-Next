@@ -148,7 +148,7 @@ var wallOpaque = []string{
 	"#view-providers .pv-sel", "#view-groups .rt-gsel", ".mnhead", ".snip-wrap > .copy", ".cc-tip", ".mask-tip", ".action-confirm",
 	".update-hide", ".status.lift", ".ctx-spark .at", ".ctx-tile", ".lib-pickbar", ".lib-subbar", ".lib-ag.profiles .cnt",
 	".msk-ctip", ".msk-hub", ".rt-gedit > .bar", ".rt-cx",
-	".rt-gedit > .ehead.stuck",
+	".rt-gedit > .ehead.stuck", ".local-dictionary",
 }
 
 // wallGlass are the masking demo's boxes (redact.css), drawn in --card over

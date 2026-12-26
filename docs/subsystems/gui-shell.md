@@ -6,7 +6,9 @@ This fork compiles its own fixed-repository updater for ordinary source, desktop
 and CLI builds. Plain `go build` needs no distribution tag; labels, build tags and
 ambient feed variables cannot switch it to the upstream repository. The historical
 `next` tag remains accepted. Test-only legacy feed fixtures require a Go test
-binary and an isolated loopback or `.invalid` destination; those fixtures can stage
+binary and an isolated loopback or `.invalid` destination. If the temporary
+home cannot be verified, the test fails before contacting a public release
+or notes endpoint. Accepted fixtures can stage
 native test assets on every test platform while production retains its Windows
 x64-only native installation guard. `Feed` and `NotesFeed` continue to report the
 fixed repository in tests.
@@ -70,12 +72,15 @@ weight, style and stretch. Desktop text uses the app's 12px code scale; at the
 app's mobile-browser breakpoint all three use 16px, retaining the mobile input
 size while keeping the readable and editable representations consistent.
 
-Settings → Privacy starts with **Masking service**. Its switch and the button in
-Insights → Masking both save only this computer's service state through
-[`POST /api/masking/service`](../../internal/gui/masking.go). Turning it back
-on uses the saved rules, lists, model and key policies, including after a restart.
-Existing profiles start with the service available and their previous choices.
-The switch stays local when copying masking settings or syncing a setup.
+Settings → Privacy & Security shows the saved Masking profile and this
+computer's **Masking service**. The profile switch stores `maskingOff`.
+A key that requires masking can still use its rules. The local service
+switch stores `maskingPaused` through
+[`POST /api/masking/service`](../../internal/gui/masking.go) and also
+pauses those keys. The Insights → Masking button pauses and resumes the
+same service. If only the profile is off it can turn the profile back on.
+An unrelated save, profile import or setup sync keeps the local pause.
+Resuming restores the previous rules, lists, model and key policies.
 
 Settings → Privacy retains the original Masked words and Never mask settings.
 [`dictionary.js`](../../internal/gui/assets/dictionary.js) extends that renderer
