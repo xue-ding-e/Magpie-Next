@@ -28,7 +28,7 @@ var settingFields = []string{
 	// on or off
 	"Off",
 	// routing
-	"Fallback", "Routing", "Sink", "UseFirst", "NoStandIn", "Affinity", "AgentAccounts",
+	"Fallback", "Routing", "Sink", "ResetPriority", "UseFirst", "NoStandIn", "Affinity", "AgentAccounts",
 	// limits and rests
 	"MaxConcurrency", "MaxAccounts", "AccountConcurrency", "AccountWeights", "QueueLimit", "QueueWait",
 	"FirstToken", "MaxRPM", "MaxSessions", "MaxImages", "QuotaRest", "QuotaResetAt", "RestCap", "LimitRestOff",

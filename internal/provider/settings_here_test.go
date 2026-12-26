@@ -60,12 +60,12 @@ func TestWithSettingsOf(t *testing.T) {
 	p := Provider{ID: "relay", Name: "Relay", Chat: "https://new.example/v1", Key: "k2",
 		Headers: map[string]string{"Authorization": "Bearer new", "X-Team": "theirs"}, Proxy: "http://theirs", MaxRPM: 5, Models: []string{"a"}}
 	here := Provider{ID: "relay", Name: "Old", Chat: "https://old.example/v1", Key: "k1",
-		Headers: map[string]string{"Authorization": "Bearer old", "X-Team": "mine", "X-Mine": "1"}, Proxy: "socks5://mine", MaxRPM: 60, Off: true, Models: []string{"b", "c"}}
+		Headers: map[string]string{"Authorization": "Bearer old", "X-Team": "mine", "X-Mine": "1"}, Proxy: "socks5://mine", MaxRPM: 60, Off: true, ResetPriority: &ResetPriority{Hours: 8, Window: "week"}, Models: []string{"b", "c"}}
 	got := WithSettingsOf(p, here)
 	if got.Name != "Relay" || got.Chat != "https://new.example/v1" || got.Key != "k2" {
 		t.Errorf("list and key not kept: %+v", got)
 	}
-	if got.Proxy != "socks5://mine" || got.MaxRPM != 60 || !got.Off || !slices.Equal(got.Models, []string{"b", "c"}) {
+	if got.Proxy != "socks5://mine" || got.MaxRPM != 60 || !reflect.DeepEqual(got.ResetPriority, here.ResetPriority) || !got.Off || !slices.Equal(got.Models, []string{"b", "c"}) {
 		t.Errorf("settings not taken: proxy %q rpm %d off %t models %v", got.Proxy, got.MaxRPM, got.Off, got.Models)
 	}
 	if want := map[string]string{"Authorization": "Bearer new", "X-Team": "mine", "X-Mine": "1"}; !reflect.DeepEqual(got.Headers, want) {
@@ -80,7 +80,7 @@ func TestWithSettingsOf(t *testing.T) {
 		t.Errorf("headers after the secret one was dropped %v, want %v", dropped.Headers, want)
 	}
 	bare := WithoutSettings(here)
-	if bare.Key != "k1" || bare.Proxy != "" || bare.MaxRPM != 0 || bare.Off || bare.Models != nil {
+	if bare.Key != "k1" || bare.Proxy != "" || bare.MaxRPM != 0 || bare.ResetPriority != nil || bare.Off || bare.Models != nil {
 		t.Errorf("WithoutSettings: %+v", bare)
 	}
 	if want := map[string]string{"Authorization": "Bearer old"}; !reflect.DeepEqual(bare.Headers, want) {

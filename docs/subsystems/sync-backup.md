@@ -182,7 +182,7 @@ Advanced in the sync form (`Config.ProviderSettingsHere`,
 `magpie s3 set provider-settings-here=yes`), is this computer's choice in
 sync.json, off by default and not in the setup text. The settings are the
 fields in [`provider.settingFields`](../../internal/provider/settings_here.go):
-model picks and model rules, on or off, routing, limits and rests, prices
+model picks and model rules, on or off, routing (including reset priority), limits and rests, prices
 and balances, request options, headers, proxy and TLS options. What goes
 with a key still syncs: its URLs and API, the header it is sent in, the
 account behind it (AWS, Vertex, Zhipu's team), a client certificate and the
