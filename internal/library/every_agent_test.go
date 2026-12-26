@@ -57,7 +57,7 @@ var noLibrary = map[string]string{
 }
 
 func TestEveryAgentInLibrary(t *testing.T) {
-	sandbox(t)
+	dsbotTestHome(t) // DS Bot needs a sandbox APPDATA to resolve its own DSH folder on Windows.
 	for _, a := range agent.All() {
 		if a.WSL != "" || a.Plugin != "" {
 			continue // a distro's twin and a plugin's agent have their own
