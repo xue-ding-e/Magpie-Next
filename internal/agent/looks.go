@@ -36,6 +36,21 @@ var looksKept struct {
 	built   int // times the list was built, for the tests
 }
 
+// UseLookCacheForTest makes repeated polls reuse the same agent list as
+// the app. Tests normally rebuild it so newly installed agents are seen.
+func UseLookCacheForTest(t testing.TB) {
+	t.Helper()
+	set := func(d time.Duration) time.Duration {
+		looksKept.Lock()
+		defer looksKept.Unlock()
+		old := looksFresh
+		looksFresh, looksKept.list = d, nil
+		return old
+	}
+	old := set(looksFreshInApp)
+	t.Cleanup(func() { set(old) })
+}
+
 // Looks is each agent of Clients() as it is named and drawn, in that
 // order, for pages that only name and draw rows by agent: the Sessions
 // and Usage pages ask on every poll, and Clients() builds every agent,

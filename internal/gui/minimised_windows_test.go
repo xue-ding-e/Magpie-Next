@@ -95,6 +95,9 @@ func init() {
 		})},
 	})
 	h := &host{app: app}
+	// As in app.go, let the restore message show the WebView controller
+	// when the window was placed on the taskbar without Wails' Show.
+	h.mendOnWake()
 	onMain := func(f func() bool) (b bool) {
 		application.InvokeSync(func() { b = f() })
 		return

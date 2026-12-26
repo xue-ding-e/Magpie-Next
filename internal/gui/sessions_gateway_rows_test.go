@@ -13,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/sessions"
 	"github.com/yetone/magpie/internal/testenv"
 	"github.com/yetone/magpie/internal/usage"
@@ -146,6 +147,11 @@ func TestSessionsListMakesOnlyTheGatewayRowsItShows(t *testing.T) {
 	// package run against the 3.55 MB bound, and 3.56 MB on macOS CI
 	// (#7032). Compacted, it is 1.06-1.17 MB, as when the test runs alone.
 	testenv.CompactEnv(t)
+	// The app reuses the agents across polls. Rebuilding every agent's
+	// executable search paths cost 3 MB per poll on Windows before the
+	// first session row. Keep the same budget and all real ledger reads.
+	agent.UseLookCacheForTest(t)
+	agent.Looks()
 	id := "00000002-1111-2222-3333-444444444444"
 	p := filepath.Join(proj, id+".jsonl")
 	alloc := ^uint64(0)

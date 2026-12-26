@@ -12,10 +12,7 @@ import (
 // or going, and the Agents page's refresh, build it again at once.
 func TestLooksBuiltOnceAWhile(t *testing.T) {
 	pluggedHome(t)
-	old := looksFresh
-	looksFresh = looksFreshInApp
-	t.Cleanup(func() { looksFresh = old; forgetLooks() })
-	forgetLooks()
+	UseLookCacheForTest(t)
 
 	has := func(id string) bool {
 		return slices.ContainsFunc(Looks(), func(l Look) bool { return l.ID == id })
