@@ -46,25 +46,29 @@ git ls-remote --refs origin 'refs/heads/sync/pin-*'
 git ls-remote --refs --tags upstream 'refs/tags/v0.1.*'
 ~~~
 
-本轮从官方 `92e760f3d` 推进到 `v0.1.5279`，目标 tree 为 `81b6f3ca3987ca990ae77b61ef1969f4d700ae06`。下面使用本轮固定值。有 pin 时从分支名抄取标签和完整 SHA，新开批次时使用审查记录中的值。
+已有 pin 时从分支名解析固定输入。没有 pin 时，先用 `preview` 确认要接手的官方标签和提交，填入环境变量。附注标签的引用值可以是标签对象，须用 `^{commit}` 解引用。整个批次都使用这份输入。
 
 ~~~bash
 set -euo pipefail
-UPSTREAM_TAG=v0.1.5279
-UPSTREAM_SHA=ac7edbc32de5959bdbaf4c3c196edae61a2e764c
 MAIN_SHA=$(git rev-parse --verify 'origin/main^{commit}')
 pins=$(git ls-remote --refs origin 'refs/heads/sync/pin-*')
 if [[ -n "$pins" ]]; then
   [[ "$pins" != *$'\n'* ]]
   read -r pin_main pin_ref <<< "$pins"
-  test "$pin_ref" = "refs/heads/sync/pin-$UPSTREAM_TAG-$UPSTREAM_SHA"
+  [[ "$pin_ref" =~ ^refs/heads/sync/pin-(v0\.1\.[0-9]+)-([0-9a-f]{40})$ ]]
+  UPSTREAM_TAG=${BASH_REMATCH[1]}
+  UPSTREAM_SHA=${BASH_REMATCH[2]}
   git merge-base --is-ancestor "$pin_main" "$MAIN_SHA"
 fi
+[[ "${UPSTREAM_TAG:?set the reviewed official tag}" =~ ^v0\.1\.[0-9]+$ ]]
+[[ "${UPSTREAM_SHA:?set the peeled commit}" =~ ^[0-9a-f]{40}$ ]]
 git fetch --no-tags upstream "refs/tags/$UPSTREAM_TAG"
 test "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$UPSTREAM_SHA"
 UPSTREAM_TREE=$(git rev-parse --verify "$UPSTREAM_SHA^{tree}")
 printf '%s\n' "$UPSTREAM_TAG" "$UPSTREAM_SHA" "$UPSTREAM_TREE" "$MAIN_SHA"
 ~~~
+
+预演会在同一份摘要里报告冲突路径和需要审查的控制文件。Actions 的 `manual review` 警告意味着有人需要接手。有 pin 时，预演另报最新官方标签。记录本次要求的截止标签，完成并回收旧批次后再开新批次。若预演、构建和发布期间又有新提交，下一批使用新的固定输入。
 
 从 `git show "$MAIN_SHA:build/next-upstream.json"` 取上一轮完整基线。首次引入该文件的批次可从前一份完整快照提交说明取 `Upstream-Commit` 和 `Upstream-Tree`。比较两次官方 commit，检查改动路径、调用点和已有测试。用 `git diff --diff-filter=D --name-only <官方SHA> <候选SHA>` 列出候选中缺失的上游文件，逐项说明原因。
 
@@ -133,7 +137,8 @@ git commit -m 'chore(next): 保留 Next 改动并更新发版基线'
 ~~~bash
 set -euo pipefail
 CANDIDATE_SHA=$(git rev-parse --verify 'HEAD^{commit}')
-git diff --check "$MAIN_SHA" "$CANDIDATE_SHA"
+python -I -B -X utf8 build/next-upstream.py audit --tag "$UPSTREAM_TAG"
+git diff --check "$UPSTREAM_SHA" "$CANDIDATE_SHA"
 git log --format='%H %P %s' "$MAIN_SHA..$CANDIDATE_SHA"
 git merge-base --is-ancestor "$MAIN_SHA" "$CANDIDATE_SHA"
 test -z "$(git rev-list --merges "$MAIN_SHA..$CANDIDATE_SHA")"
@@ -142,9 +147,21 @@ test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$MAIN_SHA"
 
 祖先查询需退出 0，新增合并提交列表应为空。远端 main 已变化时，用同一官方目标和新的 Next 父提交重建候选，按新 SHA 验证。
 
+### 提交后核对来源和实际发包差异
+
+`audit` 只读已提交的 HEAD，解析并比对官方标签、commit、tree，核对平铺和递归测试清单及官方文件缺失。Next 不接入会更换宿主机系统 Go、安装系统依赖及修改 Shell 配置的 Amp 环境入口 `.agents/setup` 和 `.agents/resume`。这两项仅允许已审查的原始 blob，任何变动都需重新审查。保留官方样本与生成物的字节。父提交上的 `git diff --check` 若只报官方自带的格式，逐项比对其完整文件与官方 blob，另查相对官方的所有 Next 变动，不全局关闭空白检查。
+
+人工派发验证跳过公开版差异分类。快进前在已审查且已提交的候选上另外执行下列只读预检。它从 GitHub 的 Latest 取实际比较基准。若遇未识别路径，检查嵌入声明、生成器、文件模式和脚本职责，收窄到已检查的文件，并给 `build/next-package-impact_test.py` 增加正例与拒绝相邻路径的反例。
+
+~~~sh
+python -I -B -X utf8 -c "import runpy; m=runpy.run_path('build/next-upstream.py'); print(m['impact'](m['oid']('rev-parse','HEAD')))"
+~~~
+
 ## 3. 本机验证
 
-本轮 `go.mod` 声明 Go 1.26.10，完整 UI 工作流固定 Node 26.13.0，浏览器依赖清单固定 Playwright 1.65.0。[Go 模块](../go.mod) · [UI 工作流](../.github/workflows/test-ui.yml) · [浏览器依赖](../.github/ui-preview/package.json)
+Go 版本以候选 `go.mod` 为准，完整 UI 工作流固定 Node 26.13.0，浏览器依赖清单固定 Playwright 1.65.0。[Go 模块](../go.mod) · [UI 工作流](../.github/workflows/test-ui.yml) · [浏览器依赖](../.github/ui-preview/package.json)
+
+用户指定内网打包机时，可按 `lan-cicd` 与 `xenterm` 核实直连目标，准备已固定的工具链、公开模块和镜像，再由禁网、限额的隔离环境进行 Linux 验证。只传已审查的提交和构建输入。核对归档、产物及传输后的哈希。Windows 原生验证与发布仍走 GitHub Actions。
 
 测试前记录源码 SHA 和树，使用临时 HOME、配置和状态目录。Windows 同时隔离 USERPROFILE、APPDATA、LOCALAPPDATA 和 TEMP。Go 缓存路径先通过 go env 取得再注入测试进程。带真实桌面焦点、遮挡或 WebView2 重启的测试需要对应环境，记录它实际执行的子用例及结果。
 
@@ -154,7 +171,7 @@ test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$MAIN_SHA"
 | Linux | 验证受影响的 Linux 包和功能。涉及原生 GUI 时按工作流安装 GTK 3 和 WebKitGTK 4.1，使用 gtk3 标签。无图形环境可跑 nogui 范围，记录原生 GUI 尚待哪项检查。 |
 | macOS | 验证受影响的 macOS 包和功能。涉及原生 GUI 时使用本机工具链和 WebKit。需要真实桌面时使用受控的交互会话。 |
 
-完整 UI 清单按最终候选的文件计数。本轮官方树有 1,872 个 `*.test.cjs`，保留 Next 改动后为 1,882 个。分片器从 `build/next-upstream.json` 的 `ui_tests` 读取预期总数，核对平铺清单和递归清单一致，再按文件名排序、按序号取模分到 12 片。工作流最多同时跑 4 片，每片文件并发数为 2。`coverage` 汇总同一源码和截图基准的报告，核对各片成功、互不重叠且覆盖全部文件。[分片器](../build/ui-test-shard.mjs) · [完整 UI 工作流](../.github/workflows/test-ui.yml)
+完整 UI 清单按最终候选的文件计数。分片器从 `build/next-upstream.json` 的 `ui_tests` 读取预期总数，核对平铺清单和递归清单一致，再按文件名排序、按序号取模分到 12 片。工作流最多同时跑 4 片，每片文件并发数为 2。`coverage` 汇总同一源码和截图基准的报告，核对各片成功、互不重叠且覆盖全部文件。[分片器](../build/ui-test-shard.mjs) · [完整 UI 工作流](../.github/workflows/test-ui.yml)
 
 以 UI 和词库改动为例，在已隔离的当前平台执行以下用例。首条 Node 命令可单独核对文件总数，无需浏览器。Windows 的更新安装和回滚用例使用临时二进制与合成服务。
 
@@ -236,7 +253,7 @@ gh run watch "$RUN_ID" -R "$NEXT_REPO" --exit-status
 - `impact` 核对输入的 `expected_sha` 与运行的源码 SHA，从该提交的 `build/next-upstream.json` 读取官方标签，去掉 `v` 得到打包版本前缀。手动派发总会进入验证打包。
 - `windows-validation` 调用 `test.yml` 的 Windows 原生 Go 检查，`windows-ui` 运行覆盖账号设置、路由、词库和更新界面的 8 个文件，使用 Chromium 和 WebKit。完整 UI 清单由独立的 `test-ui.yml` 核验。
 - `package` 校验 Next 原生更新和发布契约，构建 Windows x64 桌面程序及 CLI，上传同一 SHA 的制品。
-- 失败时取对应运行的日志。完整 UI 失败另取该次 `test-ui.yml` 的分片报告，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
+- 失败时取对应运行的日志。完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片和失败文件，再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
 
 候选通过且远端 main 仍是其祖先时，获授权的发布者可做普通快进推送。推之前再确认 main 和候选 SHA。不要用 GitHub 的合并按钮、强推或重置替代快进。
 
@@ -291,7 +308,7 @@ RELEASE_DIR=$(mktemp -d)
 gh release download "$NEXT_TAG" -R "$NEXT_REPO" --dir "$RELEASE_DIR"
 ~~~
 
-核对 Windows x64 ZIP、Magpie-Next.exe、magpie-next-cli.exe、manifest.json 和 SHA256SUMS。用 Get-FileHash 或 `sha256sum -c SHA256SUMS` 复算，校对压缩包内外的两个可执行文件及 manifest。`source_sha`、`repository` 和 `platform` 应对应发布提交、Next 仓库和 `windows-amd64`。`sequence` 取 Windows 打包工作流自身的 `GITHUB_RUN_NUMBER`，`version` 为基线标签去掉 `v` 再接 `-next.<sequence>`。本轮基线对应的版本格式为 `0.1.5279-next.<运行编号>`，发布标签为 `next-<Next源码SHA前12位>`。当前 Windows 制品以清单 SHA-256 校验，manifest 标注 `sha256-unsigned`。Windows 上的真实打开、升级和重启如果需要验收，使用隔离的 Windows 环境并记录结果。
+核对 Windows x64 ZIP、Magpie-Next.exe、magpie-next-cli.exe、manifest.json 和 SHA256SUMS。用 Get-FileHash 或 `sha256sum -c SHA256SUMS` 复算，校对压缩包内外的两个可执行文件及 manifest。`source_sha`、`repository` 和 `platform` 应对应发布提交、Next 仓库和 `windows-amd64`。`sequence` 取 Windows 打包工作流自身的 `GITHUB_RUN_NUMBER`，`version` 为基线标签去掉 `v` 再接 `-next.<sequence>`。发布标签为 `next-<Next源码SHA前12位>`。当前 Windows 制品以清单 SHA-256 校验，manifest 标注 `sha256-unsigned`。Windows 上的真实打开、升级和重启如果需要验收，使用隔离的 Windows 环境并记录结果。
 
 Next 更新源由 [distribution_next.go](../internal/update/distribution_next.go) 固定为本仓库。更新顺序使用发布 sequence，源码试构建的 -next.local 版本不参与自动替换。
 

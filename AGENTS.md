@@ -23,6 +23,13 @@ the pinned and newer upstream implementations before porting a fix.
 Keep the last full baseline unchanged for a partial port. Repository
 tracking runs in GitHub Actions. Local handoff starts on user request.
 
+A successful preview can still say `manual review`. Check the pinned target
+and any newer release separately. Finish and retire the pin before starting
+the next batch. Run `python -I -B -X utf8 build/next-upstream.py audit` on
+the committed candidate and check packaging impact against the last public
+release. The [release runbook](docs/upstream-tracking.md) explains the
+reviewed omissions and how to distinguish release checks from the full UI run.
+
 For upstream maintenance and Windows release delivery, follow the
 [Next release runbook](docs/upstream-tracking.md). Pin one batch, keep
 Git history linear, validate locally on the current OS, and use GitHub

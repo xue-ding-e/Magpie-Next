@@ -126,22 +126,70 @@ def prepare_review(main, base, target):
            "Review the staged delta and repository controls. Record the new baseline after resolution.")
 
 
-def candidate_tree(main, base, target):
-    merged, stages = merge_result(main, base, target)
-    if stages:
-        return None, ["Text or tree conflicts", *map(os.fsdecode, conflict_paths(stages))]
+def review_controls(main, merged):
     changes = git("diff", "--name-only", "--no-renames", "-z", main, merged, "--").split(b"\0")
     # A candidate cannot replace the workflows or scripts that validate and promote it.
-    controls = [os.fsdecode(p) for p in changes if p.startswith((b".github/", b"build/", b".agents/", b".codex/")) or
+    return [os.fsdecode(p) for p in changes if p.startswith((b".github/", b"build/", b".agents/", b".codex/")) or
                 p.rsplit(b"/", 1)[-1] in (b"AGENTS.md", b"CLAUDE.md") or
                 p in (b".gitmodules", b".gitattributes", b"Makefile", b"Dockerfile")]
-    if controls:
-        return None, ["Release or repository controls need review", *controls]
-    inventory = git("ls-tree", "-rz", "--name-only", merged, "--", "internal/gui/tests").split(b"\0")
+
+
+def ui_count(tree):
+    inventory = git("ls-tree", "-rz", "--name-only", tree, "--", "internal/gui/tests").split(b"\0")
     tests = [p for p in inventory if p.endswith(b".test.cjs")]
     if not tests or any(p.count(b"/") != 3 for p in tests):
+        return 0
+    return len(tests)
+
+
+# Amp orb startup scripts install system packages and replace /usr/local/go.
+# Review a changed script again, even when the fork still leaves it out.
+OMITTED = {
+    b".agents/setup": "dbfcd7dbee871233300b7452290b2d2a15ebbb06",
+    b".agents/resume": "2e436171721c1d96798eb5acb545d7d1cf747082",
+}
+
+
+def missing_files(tree, target):
+    missing = git("diff", "--no-renames", "--diff-filter=D", "--name-only", "-z",
+                  target["commit"], tree, "--").split(b"\0")[:-1]
+    return [os.fsdecode(p) for p in missing if p not in OMITTED or
+            oid("rev-parse", target["commit"] + ":" + os.fsdecode(p)) != OMITTED[p]]
+
+
+def audit(head, state, tag):
+    if tag and tag != state["tag"]:
+        raise ValueError("Expected tag differs from the committed baseline")
+    count = ui_count(head)
+    if not count or count != state["ui_tests"]:
+        raise ValueError(f"UI inventory differs from the baseline: found {count}")
+    missing = missing_files(head, state)
+    if missing:
+        raise ValueError("Missing official files: " + repr(missing))
+    # Upstream ships verbatim fixtures and generated bundles with whitespace.
+    # Check all differences introduced by Next against those original bytes.
+    git("diff", "--check", state["commit"], head, "--")
+    report("audited", f"Next {head} · official {state['tag']} ({state['commit']}) · {count} UI files")
+
+
+def candidate_tree(main, base, target):
+    merged, stages = merge_result(main, base, target)
+    reasons = []
+    if stages:
+        paths = conflict_paths(stages)
+        reasons += [f"Text or tree conflicts ({len(paths)})", *map(os.fsdecode, paths)]
+    controls = review_controls(main, merged)
+    if controls:
+        reasons += [f"Release or repository controls need review ({len(controls)})", *controls]
+    if reasons:
+        return None, reasons
+    missing = missing_files(merged, target)
+    if missing:
+        return None, ["Missing official files", *missing]
+    count = ui_count(merged)
+    if not count:
         return None, ["UI test layout needs review"]
-    state = dict(target, ui_tests=len(tests))
+    state = dict(target, ui_tests=count)
     blob = oid_for_data((json.dumps(state, indent=2) + "\n").encode())
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"))
@@ -323,7 +371,7 @@ def validated(mode, branch, commit):
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["preview", "prepare", "integrate", "finish"])
+    parser.add_argument("mode", choices=["preview", "prepare", "audit", "integrate", "finish"])
     parser.add_argument("--tag", default="")
     args = parser.parse_args()
     write = args.mode in ("integrate", "finish")
@@ -334,6 +382,12 @@ def run():
     base = json.loads(git("show", main + ":" + STATE))
     if not re.fullmatch(SHA, base["commit"]) or not re.fullmatch(SHA, base["tree"]) or not re.fullmatch(TAG, base["tag"]):
         raise ValueError("Invalid source baseline")
+    recorded = resolve_tag(base["tag"])
+    if (recorded["commit"], recorded["tree"]) != (base["commit"], base["tree"]):
+        raise ValueError("Recorded official source no longer matches its tag")
+    if args.mode == "audit":
+        audit(main, base, args.tag)
+        return
     pins = refs("origin", PINS + "*")
     if len(pins) > 1:
         raise ValueError("Multiple pending batches need review")
@@ -348,9 +402,6 @@ def run():
         if not match or tag and match[1] != tag or not descends(pins[pin], main):
             raise ValueError("Pending batch does not match requested tag or current history")
         tag = match[1]
-    recorded = resolve_tag(base["tag"])
-    if (recorded["commit"], recorded["tree"]) != (base["commit"], base["tree"]):
-        raise ValueError("Recorded official source no longer matches its tag")
     tag = tag or latest_tag()
     target = recorded if tag == base["tag"] else resolve_tag(tag)
     if pin and not pin.endswith("-" + target["commit"]):
@@ -361,6 +412,11 @@ def run():
             raise ValueError("The pin does not start before its official target")
     prefix = CANDIDATES + target["tag"] + "-"
     source = f"Next `{main}` · previous `{base['tag']}` · target `{target['tag']}` (`{target['commit']}`)"
+    if pin and args.mode == "preview":
+        latest = latest_tag()
+        source += f"\n\nPinned from {pins[pin]}. Latest official tag {latest}."
+        if latest != tag:
+            source += " Complete the pinned batch before starting another."
     if descends(target["commit"], base["commit"]):
         report("current", source)
         if not pin or not write:
@@ -395,9 +451,11 @@ def run():
         pins[pin] = main
     tree, conflicts = candidate_tree(main, base["commit"], target)
     if conflicts:
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            print(f"::warning title=Next upstream review required::{tag} needs manual review. See the job summary.")
         report("manual review", source,
                "Use $magpie-next-upstream-sync in a fresh linked worktree to recover this batch.",
-               "", *["    " + p for p in conflicts])
+               "", *["    " + p.replace("\r", "\\r").replace("\n", "\\n") for p in conflicts])
         if args.mode == "integrate":
             raise SystemExit(1)
         return

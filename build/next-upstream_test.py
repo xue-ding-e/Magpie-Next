@@ -200,6 +200,47 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", "main"), main)
         self.assertEqual(self.runs, [])
 
+    def test_preview_shows_conflicts_controls_and_newer_tag_without_moving_pin(self):
+        put(self.dev, "main.go", "// Next version\n")
+        parent = save(self.dev, "Next edit")
+        git(self.dev, "push", "-q", "origin", "main")
+        put(self.up, "build/changed.sh", "# reviewed separately\n")
+        commit = self.official(2, "main.go")
+        with self.assertRaises(SystemExit):
+            self.invoke("integrate")
+        self.official(3)
+        with patch.dict(os.environ, GITHUB_ACTIONS="true"):
+            preview = self.invoke("preview")
+        self.assertIn("::warning", preview)
+        self.assertIn("main.go", preview)
+        self.assertIn("build/changed.sh", preview)
+        self.assertIn("v0.1.3", preview)
+        self.assertIn("v0.1.2", preview)
+        self.assertEqual(sync.refs("origin", "refs/heads/sync/*"), {sync.PINS + "v0.1.2-" + commit: parent})
+        self.assertFalse(self.runs)
+
+    def test_audit_verifies_committed_identity_inventory_and_missing_paths(self):
+        target = self.official(2)
+        git(self.up, "tag", "-a", "v0.1.3", "-m", "Annotated release")
+        state = sync.resolve_tag("v0.1.3")
+        self.assertEqual(state["commit"], target)
+        self.assertNotEqual(git(self.up, "rev-parse", "v0.1.3"), target)
+        put(self.dev, sync.STATE, json.dumps(dict(state, ui_tests=2)) + "\n")
+        save(self.dev, "Incorrect inventory")
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.invoke("audit")
+        put(self.dev, sync.STATE, json.dumps(dict(state, ui_tests=1)) + "\n")
+        save(self.dev, "Missing the source")
+        with self.assertRaisesRegex(ValueError, "internal/feature/new.go"):
+            self.invoke("audit")
+        put(self.dev, "internal/feature/new.go", "// official change 2\n")
+        save(self.dev, "Include the source")
+        self.assertIn("audited", self.invoke("audit"))
+        with self.assertRaisesRegex(ValueError, "tag"):
+            self.invoke("audit", "v0.1.2")
+        self.assertEqual(git(self.origin, "rev-parse", "main"), self.initial)
+        self.assertFalse(self.runs)
+
     def test_release_controls_require_review(self):
         self.official(2, ".github/workflows/synthetic.yml")
         self.assertIn("controls need review", self.invoke("preview"))
