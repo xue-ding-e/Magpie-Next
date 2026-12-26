@@ -77,12 +77,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     test(`${engine}: ${lang}: Usage → Sessions' agent menu keeps long names reachable without scrolling the page`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
       const page = await (await browser.newContext({ viewport: NARROW, reducedMotion: "reduce" })).newPage();
-      t.after(() => browser.close());
+      t.after(async () => {
+        try { await page.unrouteAll({ behavior: "wait" }); }
+        finally { await browser.close(); }
+      });
       page.setDefaultTimeout(8000);
       page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.route("**/*", serve(lang, NAMES));
+      // Keep one handler across reloads. A file read for the page
+      // being replaced must finish its own route, even on slow WebKit.
+      let reply = serve(lang, NAMES);
+      await page.route("**/*", (route) => reply(route));
       await page.addInitScript(() => {
         localStorage.setItem("magpie.usageTab", "sessions");
         localStorage.setItem("magpie.sessRange", "all");
@@ -149,8 +155,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
       // one agent: the menu stays hidden, as it was before (#929 changed
       // nothing about when the filter shows)
-      await page.unroute("**/*");
-      await page.route("**/*", serve(lang, NAMES.slice(0, 1)));
+      reply = serve(lang, NAMES.slice(0, 1));
       await page.reload();
       await page.waitForFunction(() => !document.querySelector("#view-usage").classList.contains("loading") && document.querySelector("#sessStats").childElementCount > 0);
       assert.equal(await page.locator("#sessAgent").isVisible(), false, "one agent in range should leave the agent filter hidden");
@@ -160,8 +165,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // the other strips are untouched: the Usage page's own tab strip and
       // range strip still don't scroll in themselves, and the regions strip
       // and Connect's still do
-      await page.unroute("**/*");
-      await page.route("**/*", serve(lang, NAMES));
+      reply = serve(lang, NAMES);
       await page.goto("http://magpie.test/?view=usage");
       await pick.waitFor();
       assert.equal((await box(page, "#period")).overflow, "visible", "the Usage page's range strip started scrolling in itself");

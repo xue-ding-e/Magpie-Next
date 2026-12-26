@@ -144,15 +144,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
   }
 }
 
-test("Next shows its fixed source in Settings", async (t) => {
-  const browser = await chromium.launch({ channel: "chromium" });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
-  const posts = [];
-  await page.route("**/*", server("zh", posts, true));
-  await page.goto("http://magpie.test/?view=settings&tab=network");
-  const pick = page.locator("#updateSourcePick");
-  await page.getByRole("button", { name: labels.zh.row }).filter({ hasText: "Magpie Next" }).waitFor();
-  assert.equal(await pick.isDisabled(), true);
-  assert.deepEqual(posts, []);
-});
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: Next shows its fixed source in Settings`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const posts = [];
+    await page.route("**/*", server("zh", posts, true));
+    await page.goto("http://magpie.test/?view=settings&tab=about");
+    const row = page.locator("#about #updateSourceRow");
+    const pick = row.getByRole("button", { name: labels.zh.row, exact: true });
+    await pick.filter({ hasText: "Magpie Next" }).waitFor();
+    assert.equal(await pick.isDisabled(), true);
+    assert.equal(await pick.getAttribute("aria-haspopup"), null);
+    assert.deepEqual(posts, []);
+  });
+}
