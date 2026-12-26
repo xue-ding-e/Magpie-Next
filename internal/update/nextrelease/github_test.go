@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yetone/magpie/internal/netguard"
 )
 
 type metadataRoundTrip func(*http.Request) (*http.Response, error)
@@ -107,6 +109,30 @@ func TestGitHubMetadataScansFullShortAndEmptyPages(t *testing.T) {
 	}
 	if !got[100].Prerelease || !got[101].Draft || got[0].Assets[0].Size != 123 || got[0].Tag != "next-000000000001" {
 		t.Fatalf("metadata was changed: %+v", got[0])
+	}
+}
+
+// This transport does not inherit http.DefaultTransport. Test the dial
+// hook directly on loopback, including a hold installed after construction.
+func TestGitHubMetadataDialHonorsHold(t *testing.T) {
+	client := newMetadataClient()
+	defer client.CloseIdleConnections()
+	const endpoint = "127.0.0.1:1"
+	refused := errors.New("metadata request held")
+	restore := netguard.Hold(func(addr string) error {
+		if addr != endpoint {
+			t.Errorf("unexpected endpoint %q", addr)
+		}
+		return refused
+	})
+	defer restore()
+	conn, err := client.Transport.(*http.Transport).DialContext(t.Context(), "tcp", endpoint)
+	if conn != nil {
+		conn.Close()
+		t.Fatal("metadata dial escaped the network hold")
+	}
+	if !errors.Is(err, refused) {
+		t.Fatalf("metadata dial returned %v, want the hold's error", err)
 	}
 }
 

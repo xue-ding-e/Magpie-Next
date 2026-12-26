@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yetone/magpie/internal/netguard"
 )
 
 const (
@@ -81,7 +83,7 @@ func newMetadataClient() *http.Client {
 	// Do not inherit the app's authenticated transport, cookie jar, client
 	// certificates or proxy credentials. No caller can supply a different feed.
 	var transport = &http.Transport{
-		DialContext:            (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		DialContext:            netguard.Dial((&net.Dialer{Timeout: 10 * time.Second}).DialContext),
 		TLSHandshakeTimeout:    10 * time.Second,
 		ResponseHeaderTimeout:  15 * time.Second,
 		MaxResponseHeaderBytes: 64 * 1024,

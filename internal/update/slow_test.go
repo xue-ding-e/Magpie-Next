@@ -49,7 +49,9 @@ func TestDownloadSlowSite(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "magpie.zip")
 			body := bytes.Repeat([]byte("release"), 1<<20)
 			size := len(body)
-			a := Asset{URL: "https://site.invalid/file", GitHub: "https://alternate.invalid/file", Size: int64(size), SHA256: fmt.Sprintf("%x", sha256.Sum256(body))}
+			// The legacy source preference is read only for an isolated
+			// HTTP fixture. Both URLs are served by the transport below.
+			a := Asset{URL: "http://site.invalid/file", GitHub: "https://alternate.invalid/file", Size: int64(size), SHA256: fmt.Sprintf("%x", sha256.Sum256(body))}
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
