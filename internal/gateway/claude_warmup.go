@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -737,7 +738,7 @@ func claudeResult(b []byte) (claudeRun, bool) {
 // has no use for the handler. --settings is not one of the sources
 // --setting-sources controls, so this applies however the user's settings
 // read.
-var disableDeepLinkSettings = withAnthropicModels(`{"disableDeepLinkRegistration":"disable"}`)
+var disableDeepLinkSettings = lazyClaudeSettings(`{"disableDeepLinkRegistration":"disable"}`)
 
 // claudeModelEnv are the variables Claude Code picks a model by: the main
 // one, each tier's (what its alias, haiku in the warm-up, resolves to) and
@@ -750,7 +751,7 @@ var disableDeepLinkSettings = withAnthropicModels(`{"disableDeepLinkRegistration
 // haiku as claude/claude-haiku-5-5: Anthropic answered "There's an issue
 // with the selected model" and the 5-hour window never opened
 // (@ahz2ygnhjmIJ0E0 on X).
-var claudeModelEnv = func() []string {
+var claudeModelEnv = sync.OnceValue(func() []string {
 	out := []string{"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
 		"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_MODE_MODEL"}
 	for _, tier := range []string{"OPUS", "SONNET", "HAIKU", "FABLE"} {
@@ -759,7 +760,13 @@ var claudeModelEnv = func() []string {
 		}
 	}
 	return out
-}()
+})
+
+// The three variants are fixed. Build each only on the first run that
+// needs it. Starting a status line or MCP server uses none of them.
+func lazyClaudeSettings(settings string) func() string {
+	return sync.OnceValue(func() string { return withAnthropicModels(settings) })
+}
 
 // withAnthropicModels is the --settings JSON object settings with each of
 // claudeModelEnv set empty in its env: --settings outranks both the
@@ -771,7 +778,7 @@ func withAnthropicModels(settings string) string {
 		panic(err)
 	}
 	env := map[string]string{}
-	for _, k := range claudeModelEnv {
+	for _, k := range claudeModelEnv() {
 		env[k] = ""
 	}
 	m["env"] = env
@@ -789,7 +796,7 @@ func withAnthropicModels(settings string) string {
 // no quota. The "ultracode" keyword is off: with it on, the interactive mode
 // adds a line to a user's message that has the word, and the message here is
 // the caller's.
-var claudeRunSettings = withAnthropicModels(`{"disableDeepLinkRegistration":"disable","showThinkingSummaries":true,"workflowKeywordTriggerEnabled":false}`)
+var claudeRunSettings = lazyClaudeSettings(`{"disableDeepLinkRegistration":"disable","showThinkingSummaries":true,"workflowKeywordTriggerEnabled":false}`)
 
 // claudeFastRunSettings are claudeRunSettings for a run in Claude Code's
 // fast mode: its fastMode setting, which -p takes from --settings as the
@@ -797,26 +804,26 @@ var claudeRunSettings = withAnthropicModels(`{"disableDeepLinkRegistration":"dis
 // then sends its model requests with speed "fast" and the
 // fast-mode-2026-02-01 beta itself, on the models it has fast mode on
 // (2.1.355: Opus 5, Opus 5.5 and Fable 5.2).
-var claudeFastRunSettings = withAnthropicModels(`{"disableDeepLinkRegistration":"disable","showThinkingSummaries":true,"workflowKeywordTriggerEnabled":false,"fastMode":true}`)
+var claudeFastRunSettings = lazyClaudeSettings(`{"disableDeepLinkRegistration":"disable","showThinkingSummaries":true,"workflowKeywordTriggerEnabled":false,"fastMode":true}`)
 
 func claudeUsageArgs() []string {
 	return []string{"-p", "/usage", "--output-format", "json",
 		// verbose: the array of every message, whose usage_report holds
 		// the extra usage (claudeExtraUsage); claudeResult reads it
 		"--verbose",
-		"--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", disableDeepLinkSettings, "--no-session-persistence"}
+		"--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", disableDeepLinkSettings(), "--no-session-persistence"}
 }
 
 func claudeWarmArgs(model string) []string {
 	return []string{"-p", "--output-format", "json", "--model", model,
-		"--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", disableDeepLinkSettings, "--no-session-persistence"}
+		"--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", disableDeepLinkSettings(), "--no-session-persistence"}
 }
 
 // claudeTUIWarmArgs are claudeWarmArgs for the interactive mode's
 // helper, which takes the bridge's stream-json.
 func claudeTUIWarmArgs(model string) []string {
 	return []string{"-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--model", model,
-		"--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", disableDeepLinkSettings}
+		"--tools", "", "--strict-mcp-config", "--setting-sources", "", "--settings", disableDeepLinkSettings()}
 }
 
 func clip(s string) string {

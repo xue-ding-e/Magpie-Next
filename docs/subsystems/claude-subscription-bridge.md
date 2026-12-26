@@ -2937,6 +2937,14 @@ work folder, the run's request had none of them, in `-p` and in the
 interactive mode. A hook in the managed settings (`/etc/claude-code` on
 Linux) was not tried: `--setting-sources` doesn't cover it.
 
+Each of the three fixed settings strings for helpers, regular runs and
+fast runs is encoded once on first use. The shared list of model variable
+names is read-only. No account, credential, proxy or user setting is
+cached with these strings. This keeps unrelated status line and MCP
+launches from constructing the bridge settings.
+See [the argument builders](../../internal/gateway/claude_warmup.go)
+and [the launch allocation check](../../inittables_test.go).
+
 Nothing else of the folder reaches the run. `--setting-sources ""` loads
 no CLAUDE.md, settings or skills from it. That also kept the user's own
 `disableDeepLinkRegistration` from every run, its warm-up and its usage

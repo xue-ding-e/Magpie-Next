@@ -5,12 +5,61 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/testenv"
 )
+
+// Check the actual arguments without spawning Claude Code. This also covers
+// Windows, where the fake shell program below does not run.
+func TestClaudeRunSettingVariants(t *testing.T) {
+	for _, run := range []struct {
+		name   string
+		args   []string
+		bridge bool
+		fast   bool
+	}{
+		{"fast", claudeCLIArgs("opus", "", "", false, true), true, true},
+		{"usage", claudeUsageArgs(), false, false},
+		{"regular", claudeCLIArgs("opus", "", "", false, false), true, false},
+		{"warm", claudeWarmArgs("haiku"), false, false},
+		{"interactive warm", claudeTUIWarmArgs("haiku"), false, false},
+	} {
+		i := slices.Index(run.args, "--settings")
+		if i < 0 || i+1 == len(run.args) {
+			t.Fatalf("%s: missing settings", run.name)
+		}
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(run.args[i+1]), &settings); err != nil {
+			t.Fatalf("%s: %v", run.name, err)
+		}
+		env, _ := settings["env"].(map[string]any)
+		if len(env) != 21 || env["ANTHROPIC_MODEL"] != "" || env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "" {
+			t.Errorf("%s: missing model overrides: %v", run.name, env)
+		}
+		for key, value := range env {
+			if value != "" {
+				t.Errorf("%s: model override %s is not empty", run.name, key)
+			}
+		}
+		delete(settings, "env")
+		want := map[string]any{"disableDeepLinkRegistration": "disable"}
+		if run.bridge {
+			want["showThinkingSummaries"] = true
+			want["workflowKeywordTriggerEnabled"] = false
+		}
+		if run.fast {
+			want["fastMode"] = true
+		}
+		if !reflect.DeepEqual(settings, want) {
+			t.Errorf("%s: settings %v, want %v", run.name, settings, want)
+		}
+	}
+}
 
 // A Claude Code run on an account (the warm-up, a model test, /usage, a
 // bridge's turns) goes to Anthropic, which knows none of magpie's routing
