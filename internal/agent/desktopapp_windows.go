@@ -2,7 +2,11 @@
 
 package agent
 
-import "golang.org/x/sys/windows/registry"
+import (
+	"golang.org/x/sys/windows/registry"
+
+	"github.com/yetone/magpie/internal/proc"
+)
 
 const appxPackagesKey = `Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`
 
@@ -27,6 +31,11 @@ func installedWindowsStorePackageRoot(pkg string) string {
 // registered for the app with guid (registeredIn), for the current user
 // or for all users, in the 64-bit view and then the 32-bit one.
 func registeredWindowsApp(guid string) (dir, version string) {
+	// Like the Store registry, the installer's keys are outside a
+	// test's HOME. Library tests must see only their fixture agents.
+	if proc.Isolated() {
+		return "", ""
+	}
 	return registeredIn(guid, readRegistry)
 }
 

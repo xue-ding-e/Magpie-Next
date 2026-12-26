@@ -197,3 +197,19 @@ func TestStorePackagesNotTheMachinesInTests(t *testing.T) {
 		t.Fatalf("a test read this machine's Store packages: %d of them, %v", len(got), got[:min(len(got), 3)])
 	}
 }
+
+// Other packages don't have agent's TestMain stub. An installed OpenCode
+// made the Library count a third reader of DSH and Claude's skills folder.
+func TestRegisteredAppsStayOutOfIsolatedTests(t *testing.T) {
+	if !proc.Isolated() {
+		t.Fatal("agent's tests run outside testenv's home")
+	}
+	for _, app := range openCodeDesktop.builds() {
+		if app.guid == "" {
+			continue
+		}
+		if dir, version := registeredWindowsApp(app.guid); dir != "" || version != "" {
+			t.Fatal("OpenCode detected through the machine's installer registry")
+		}
+	}
+}
