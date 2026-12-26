@@ -172,8 +172,8 @@ func TestQuotaFirstAutoAffinity(t *testing.T) {
 		gap        float64
 		want       string
 	}{
-		{"new turn with warm cache", "", false, 10, "b"},
-		{"switch at five points", "", false, 5, "b"},
+		{"new turn with warm cache", "", false, 10, "a"},
+		{"warm cache at five points", "", false, 5, "a"},
 		{"small change", "", false, 4.99, "a"},
 		{"tool loop", "", true, 10, "a"},
 		{"session", provider.AffinitySession, false, 10, "a"},
@@ -194,7 +194,7 @@ func TestQuotaFirstAutoAffinity(t *testing.T) {
 			answered(stickKey(scope, h, body), cs[0], 1, Usage{CacheRead: 14000})
 			ranked, pl := quotaPlan(p, cs[:2])
 			got, _, aff, _ := affine(scope, tc.mode, false, false, false, false, h, provider.Responses, body, body, ranked, pl)
-			if got[0].p.Account.User != tc.want || aff.Within != tc.within || (tc.want == "b" && aff.Why != "quota") {
+			if got[0].p.Account.User != tc.want || aff.Within != tc.within || (tc.want == "a" && !aff.Kept) {
 				t.Fatalf("got %s, affinity %+v, want %s", got[0].p.Account.User, aff, tc.want)
 			}
 		})
@@ -215,13 +215,25 @@ func TestQuotaFirstSessionLead(t *testing.T) {
 	for _, mode := range []string{"", provider.AffinitySession} {
 		ranked, pl := quotaPlan(p, cs[:2])
 		got, _, aff, _ := affine("codex/gpt-5.5", mode, false, false, false, false, h, provider.Responses, body, body, ranked, pl)
-		want := "b"
-		if mode == provider.AffinitySession {
-			want = "a"
-		}
+		want := "a"
 		if got[0].p.Account.User != want {
 			t.Errorf("mode %q chose %s, want %s (%+v)", mode, got[0].p.Account.User, want, aff)
 		}
+	}
+}
+
+func TestQuotaFirstNewConversationUsesQuotaOrder(t *testing.T) {
+	reset := time.Now().Add(120 * time.Hour)
+	p, cs := quotaAccounts(t, map[string]provider.Allowance{
+		"a": week(31, reset), "b": week(21, reset.Add(time.Hour)),
+	})
+	h := http.Header{}
+	h.Set(SessionHeader, "quota-first-new")
+	body := []byte(`{"model":"gpt-5.5","input":"new conversation"}`)
+	ranked, pl := quotaPlan(p, cs[:2])
+	got, _, aff, _ := affine("codex/gpt-5.5", "", false, false, false, false, h, provider.Responses, body, body, ranked, pl)
+	if got[0].p.Account.User != "b" || aff.Why != "first" || aff.Kept {
+		t.Fatalf("new conversation chose %s, affinity %+v, want quota leader b without cache", got[0].p.Account.User, aff)
 	}
 }
 

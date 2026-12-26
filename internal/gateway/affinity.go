@@ -891,10 +891,6 @@ func affine(scope, mode string, rotate, spread, inOrder, hoursOver bool, in http
 		// the ChatGPT backend), kept still where the vendor said it
 		// keeps enough for an hour (#2302)
 		a.Why = "cold"
-	case mode == "" && quotaBehind(pl.order, at):
-		// On a new turn a meaningful quota gap outweighs a warm cache.
-		// An active tool loop and explicit affinity have already decided.
-		a.Why = "quota"
 	default:
 		a.Why = "cache"
 	}
@@ -1290,9 +1286,6 @@ func withSession(scope, key string, named bool, a *Affinity, own stick, had bool
 		return c.who() == lead.who && c.model == cs[0].model && c.effort == cs[0].effort
 	})
 	if i < 0 || i > 0 && !readyForNew(pl.order, i) {
-		return cs, pl
-	}
-	if a.Mode == "" && !a.Within && quotaBehind(pl.order, i) {
 		return cs, pl
 	}
 	if i > 0 {

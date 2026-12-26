@@ -99,18 +99,20 @@ uses the following rules, including for the remaining attempts after a failure.
    tokens, then Smart's original order. A credit balance does not add to
    a subscription percentage. Usage caps, model exclusions, rests and
    an explicit earliest-reset order still apply.
-3. In [`affine`](../../internal/gateway/affinity.go), Auto releases a warm
-   cache on a new turn when the leading comparable account has at least
-   five percentage points more remaining. The session's other model cannot
-   pull a new turn back across this gap. An ongoing tool loop, explicit
-   Session or Strict, pins and native checkpoints retain their protections.
+3. In [`affine`](../../internal/gateway/affinity.go), a new conversation
+   follows the initial Quota first order. An existing conversation stays on
+   its account while its cache is warm, including when another account has
+   more remaining quota. A session's other model follows its main account.
+   An ongoing tool loop, explicit Session or Strict, pins and native
+   checkpoints retain their protections.
    [`burstSpread`](../../internal/gateway/burst.go) can share independent
    concurrent requests among comparable accounts within one percentage
    point of the leader.
 
 The [trace](../../internal/gateway/trace.go) carries the local comparison
-set in `quotaBand`, the token tie-break in `tokens`, a concurrent pick in
-`quotaSpread` and an automatic cache switch in `affinity.why = "quota"`.
+set in `quotaBand` and the token tie-break in `tokens`. A concurrent pick
+is marked in `quotaSpread`. Existing conversations that keep their account
+continue to use the cache explanation in `affinity`.
 The [Routing page](../../internal/gui/assets/plugins/routing/client.js)
 uses these fields for the initial choice and subsequent attempts. Old
 traces have no comparison set and keep their original explanations.

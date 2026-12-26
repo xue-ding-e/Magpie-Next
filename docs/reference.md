@@ -2356,11 +2356,11 @@ result for every request: who went first, and why.
    under 90%), so sessions side by side each keep an account of their own;
    a Claude Code subagent goes with its session's account.
 
-Under Quota first, Auto also compares remaining quota at a new turn.
-When another comparable account leads by at least five percentage points,
-the turn goes there even if the previous account's cache is warm. A tool
-loop already under way stays together. Explicit Session and Strict keep
-their own rules.
+Under Quota first, Auto uses the quota order for a new conversation. Once a
+conversation has a warm cache, its new turns stay on the account that holds
+that cache, even when another comparable account has more remaining quota.
+A tool loop already under way stays together. A session's other model follows
+its main account, and explicit Session and Strict keep their own rules.
 
 **The routings.** Quota first, Least used first and Use before expiry
 consider the fullest window that counts the model, including the 5-hour

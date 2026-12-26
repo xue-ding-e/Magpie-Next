@@ -211,6 +211,11 @@ jobs:
           run_exact ./internal/gui TestGatewayPauseAndResume
           run_exact ./internal/provider TestResetPriorityDue TestResetPriorityParse
           run_exact ./internal/gateway \
+            TestQuotaFirstAccountOrder \
+            TestQuotaFirstAutoAffinity \
+            TestQuotaFirstSessionLead \
+            TestQuotaFirstNewConversationUsesQuotaOrder \
+            TestQuotaFirstBurst \
             TestResetPriorityTiesAndSink \
             TestResetPriorityRespectsAccountCaps \
             TestResetPriorityUsesRemainingCodexQuota \

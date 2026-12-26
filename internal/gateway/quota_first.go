@@ -9,10 +9,6 @@ import (
 	"github.com/yetone/magpie/internal/routes"
 )
 
-// Keep a warm cache across small changes in the vendor's percentage.
-// Within a turn the account that wrote the reasoning still owns it.
-const quotaSwitchPoints = 5
-
 // quotaFirst refines Smart's renewal order only in the slots belonging to
 // comparable accounts. A group's other providers, models and keys keep
 // their places. An explicit reset queue is a separate pool.
@@ -94,13 +90,4 @@ func sameQuotaBand(a, b Weighed) bool {
 		a.Provider == b.Provider && a.Model == b.Model && a.Fixed == b.Fixed && a.Fast == b.Fast && a.Ultra == b.Ultra &&
 		a.Fallback == b.Fallback && slices.Equal(a.Via, b.Via) && a.Sunk == nil && b.Sunk == nil &&
 		(a.ResetPriority == nil) == (b.ResetPriority == nil)
-}
-
-func quotaBehind(order []Weighed, i int) bool {
-	if i <= 0 || i >= len(order) {
-		return false
-	}
-	first, prev := order[0], order[i]
-	return first.Rest == nil && !first.Aside && first.Reserve == 0 && first.Busy == 0 && !first.CreditsLast &&
-		sameQuotaBand(first, prev) && prev.Used-first.Used >= quotaSwitchPoints
 }
