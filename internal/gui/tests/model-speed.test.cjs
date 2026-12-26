@@ -75,6 +75,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     t.after(() => browser.close());
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
+    page.setDefaultNavigationTimeout(60000);
     const saves = [], models = ["sol", "astra"].map((family) => ({
       id: "gpt-6.2-" + family, on: true, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
     }));
@@ -85,10 +86,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.locator(".row.provider", { hasText: "Codex" }).first().click();
     const editor = page.locator("#modal:not([hidden]) .editor");
     await editor.getByRole("button", { name: "Model settings", exact: true }).click();
+    await sheetIn(page);
     const pick = (slug) => editor.locator(".mname", { has: page.getByText(slug, { exact: true }) }).getByRole("button", { name: "Codex Ultra effort" });
     await pick("gpt-6.2-sol").click();
     await page.locator(".proto-menu").getByText(/^max$/i).first().click();
     assert.equal((await pick("gpt-6.2-astra").textContent()).trim(), "Default");
+    await sheetDone(page);
+    assert.deepEqual(saves, [], "choosing an effort only stages it");
     const saved = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/provider/save");
     await editor.locator(".bar button.primary").click();
     assert.deepEqual((await saved).postDataJSON().modelPrefs, { "gpt-6.2-sol": { ultraEffort: "max" } });

@@ -230,10 +230,12 @@ async function agentsFit(page) {
         await page.locator("#pop").waitFor();
       } catch (e) { throw new Error(`${agent.id} ${key} open: ${e.message.split("\n")[0]}`); }
       assert.equal(await page.locator("#pop").isVisible(), true, agent.name + ": " + key + " opens");
-      // shut by a tap on the header's name: a picker opened low in a tall
-      // row (Codex's holds its own settings) can cover the phone's tab bar,
-      // and the page's lead line can be scrolled under the header's tabs
-      const brand = await page.locator("header.top .brand").boundingBox();
+      // A picker can cover the tab bar. Tap the app name, which moves
+      // from the header to the sidebar on the web at tablet widths.
+      const name = page.locator("header.top .brand, #side .side-top .brand");
+      await name.waitFor();
+      const brand = await name.boundingBox();
+      assert(brand && brand.width > 0 && brand.height > 0, "the header or sidebar brand is a real click target");
       await page.mouse.click(brand.x + brand.width / 2, brand.y + brand.height / 2);
       try { await page.locator("#pop").waitFor({ state: "hidden" }); }
       catch (e) { throw new Error(`${agent.id} ${key} shut: ${e.message.split("\n")[0]}`); }
