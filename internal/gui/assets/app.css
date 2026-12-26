@@ -770,6 +770,9 @@ body.side-nav :is(#view-library .lib-headacts) { flex-wrap: nowrap; }
    is the title cut: its first parts go, then its last is cut at its end */
 body.side-nav :is(#view-library .lib-headacts, #view-plugins .pm-mirror) { flex: none; }
 body.side-nav #view-plugins .pm-find { min-width: 120px; }
+/* At the desktop minimum (560px) the mirror switch, search and title
+   share 146px. Keep the search usable and the current tab in view. */
+body.side-nav.tools-tight #view-plugins .pm-find { min-width: 64px; }
 body.side-nav.tools-tight :is(#view-library .lib-headacts button, #view-plugins .pm-mirror) > span:not(.lib-mini, .lib-switch) { display: none; }
 body.side-nav .crumb { max-width: var(--crumb-max, none); }
 body.side-nav .crumb > [hidden] { display: none; }

@@ -72,6 +72,13 @@ weight, style and stretch. Desktop text uses the app's 12px code scale; at the
 app's mobile-browser breakpoint all three use 16px, retaining the mobile input
 size while keeping the readable and editable representations consistent.
 
+In a narrow sidebar window the current page's name stays in the title
+bar. Drop earlier breadcrumb parts even on an empty toolbar. Once the
+mirrors button shows only its icon, the plugin search can shrink to 64px.
+[`title-bar-tools.test.cjs`](../../internal/gui/tests/title-bar-tools.test.cjs)
+checks the title, tool positions, accessible labels and window buttons
+at six widths from 560px up in both browser engines.
+
 Menu height falls back to viewport height before using dynamic viewport
 units. Enhancements using `:has()` have an explicit feature query. The
 desktop layout stays usable on Safari 15.0 without those rules. See

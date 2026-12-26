@@ -102,7 +102,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             if (init) localStorage.setItem(...init);
           }, p.init);
           await page.goto("http://magpie.test/" + p.url);
-          await page.locator(p.head).waitFor();
+          // Built-in has no visible tools. In a compact sidebar window
+          // its empty tool row can be zero pixels wide beside the title.
+          if (p.name === "plugins builtin") {
+            await page.locator("#view-plugins").waitFor();
+            await page.locator(p.head).waitFor({ state: "attached" });
+          } else await page.locator(p.head).waitFor();
           await page.locator("#crumb b").waitFor();
           // the Library's buttons have their tooltips once it has loaded
           if (p.name.startsWith("library")) await page.locator("#view-library .lib-more:not([disabled])").waitFor();

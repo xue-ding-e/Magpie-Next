@@ -23067,6 +23067,9 @@ function renderCrumb(items) {
   // read aloud only with a button in it: else #pageTitle says it all
   c.ariaHidden = up < 0 ? "true" : null;
   c.replaceChildren(...parts.flatMap((p, i) => i ? [el("i", "", "/"), part(p, i)] : [part(p, i)]));
+  // A late tab read can replace the hidden ancestors without changing
+  // the width of the clipped bar. ResizeObserver then has nothing to say.
+  self.sideTools?.();
 }
 // the gateway at the sidebar's foot, boot.js's until providers says (#3429)
 var sideGwAt = window.bootPrefs?.sideGateway;
@@ -23169,10 +23172,13 @@ if (mode === "window") {
       body.classList.remove("tools-tight");
       set("--crumb-max", "none");
       set("--tools-l", Math.ceil(c.left + whole + 16) + "px");
-      if (!head || !over().over) return;
+      // Built-in has no tools. An empty head never overflows, even
+      // when the window buttons already clip the current page's name.
+      const fits = whole <= Math.floor(a.left - 8 - c.left);
+      if (!head || (fits && !over().over)) return;
       body.classList.add("tools-tight");
       const o = over();
-      if (!o.over) return;
+      if (fits && !o.over) return;
       const max = Math.max(0, Math.floor(a.left - 8 - 16 - o.need - c.left));
       // where the reader is keeps its last word: "Work / Library /" goes,
       // a part and its slash at a time, before "MCP servers" is cut
@@ -23182,7 +23188,7 @@ if (mode === "window") {
         w -= wide[i] + wide[i + 1];
       }
       set("--crumb-max", max + "px");
-      set("--tools-l", Math.ceil(c.left + max + 16) + "px");
+      set("--tools-l", Math.ceil(c.left + Math.min(w, max) + 16) + "px");
     });
   };
   self.sideTools = tools;
