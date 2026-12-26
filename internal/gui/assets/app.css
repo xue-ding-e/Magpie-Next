@@ -6064,6 +6064,9 @@ input.words.remote-key { width: 160px; }
 .warm-at .warm-time { display: inline-flex; align-items: center; gap: 2px; }
 .bark-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; max-width: 100%; }
 .bark-box input.words { width: 180px; }
+/* Leave room for the full optional-token hint in Japanese. The row
+   wraps and input.words still caps it at the available width. */
+#ntfyServerBox input.chat-ntfyToken { width: 16em; }
 /* the alerts' rows: in a narrow window a channel's fields go on more lines, a
    row's choices on one of their own under it, and the name stays whole (#11536) */
 :where(#alertList > .row, #telegramApiRow, #ntfyServerRow).row.pref > .who { min-width: min-content; }
