@@ -144,6 +144,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForTimeout(300);
         await page.locator("#setTab-general").click();
         await page.locator("#lightweightSegs .opt").first().waitFor();
+        // A closed details can still report an offsetParent even
+        // though its options haven't been painted. Exercise those too.
+        const more = page.locator("#generalMore");
+        if (!await more.evaluate((e) => e.open)) {
+          const summary = more.locator(":scope > summary");
+          await reveal(page, summary);
+          await summary.click();
+        }
+        await page.locator("#openWindowSegs .opt").first().waitFor();
         await underPicks(page, "General shown from another tab");
 
         const opt = (i) => page.locator("#lightweightSegs .opt").nth(i);

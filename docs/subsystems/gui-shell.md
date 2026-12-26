@@ -75,6 +75,13 @@ weight, style and stretch. Desktop text uses the app's 12px code scale; at the
 app's mobile-browser breakpoint all three use 16px, retaining the mobile input
 size while keeping the readable and editable representations consistent.
 
+A segmented control starts its selection animation on click. Refit the
+selection after a resize on the next animation frame so measuring it
+cannot interrupt the current resize notifications on WebKit. Exercise
+controls inside Advanced with that disclosure open. See
+[`segs-glide.test.cjs`](../../internal/gui/tests/segs-glide.test.cjs)
+and [`skill-where.test.cjs`](../../internal/gui/tests/skill-where.test.cjs).
+
 In a narrow sidebar window the current page's name stays in the title
 bar. Drop earlier breadcrumb parts even on an empty toolbar. Once the
 mirrors button shows only its icon, the plugin search can shrink to 64px.

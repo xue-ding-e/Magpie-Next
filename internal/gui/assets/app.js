@@ -9640,9 +9640,12 @@ function thumbRefit(box) {
   thumbPut(th, to);
   if (control) thumbs.set(control, { th, pick, to });
 }
-const thumbFit = new ResizeObserver((es) => {
+// Placing a thumb measures its new size. Doing so inside a delivery
+// while the Library is replacing rows can resize an observed ancestor
+// again in WebKit. A click still starts its glide at once in slide().
+const thumbFit = new ResizeObserver((es) => requestAnimationFrame(() => {
   for (const { target: box } of es) box.isConnected ? thumbRefit(box) : thumbFit.unobserve(box);
-});
+}));
 addEventListener("resize", () => document.querySelectorAll(".segs").forEach(thumbRefit));
 function slide(box, key) { slides([[box, key]]); }
 // every read, then every write
