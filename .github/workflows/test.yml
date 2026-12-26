@@ -186,7 +186,16 @@ jobs:
             for test in "$@"; do
               grep -Fx "$test" <<< "$listed"
             done
-            go test -mod=readonly -tags 'production,next' -v -count=1 -timeout 5m -run "$pattern" "$pkg"
+            # Go reports success for a skipped test too. Keep the full
+            # log, and require a top-level pass for each requested name.
+            local log="$RUNNER_TEMP/next-required.log"
+            go test -mod=readonly -tags 'production,next' -v -count=1 -timeout 5m -run "$pattern" "$pkg" | tee "$log"
+            for test in "$@"; do
+              if ! grep -q "^--- PASS: $test (" "$log"; then
+                echo "::error::$pkg did not pass $test"
+                exit 1
+              fi
+            done
           }
           run_exact ./internal/gateway \
             TestCodexLongTurnContinues \
@@ -224,6 +233,7 @@ jobs:
             TestUpdateAvailableFixtureEndsItsNotes TestRestartTakesTheNewestOut TestRestartClickOutlastsASlowFeed
           run_exact ./internal/redact TestMaskJSONToolArgumentsKeepJSON TestMaskJSONEncryptedToolArguments \
             TestCleanUnderItsOptions TestCleanPartsKeepTheirPlace
+          run_exact ./internal/plugin TestHostOAuthCallbackKeepsAccessOnly
           run_exact ./internal/tui TestEveryWordHasZh
           run_exact ./internal/provider TestResetPriorityDue TestResetPriorityParse TestProviderFieldsSortedForSync \
             TestImportTargetCheckedAfterTheRefresh TestImportCodexSnapshotPreservesSelectedWorkspace
