@@ -120,10 +120,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const top = await view.evaluate((v) => v.scrollTop);
         const edTop = await editor.evaluate((e) => e.scrollTop);
         await again.click();
-        const rest = editor.locator(".mchips-rest");
-        await rest.waitFor();
-        await rest.click();
-        await editor.locator(".mchips .mchip", { hasText: /^b-chat$/ }).waitFor();
+        // New vendor models appear alongside the picks. The button for
+        // the old list's remaining model disappears when the reply lands.
+        await editor.locator('.mchips .mchip[data-model="b-chat"] .badge.new').waitFor();
         assert.equal(calls.length, 1);
         assert.equal(calls[0].key, "sk-group-b", "asked with the key just typed");
         assert.equal(calls[0].typed, true);
