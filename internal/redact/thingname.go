@@ -2,6 +2,7 @@ package redact
 
 import (
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -48,15 +49,15 @@ func thingNamed(s string, a, b int) bool {
 	prev, prev2 := wordsBefore(s[cs:a])
 	next := latinAfter(s[b:ce])
 	switch {
-	case (prev == "like" || prev == "called" || prev == "named") && thingKinds[prev2]:
+	case (prev == "like" || prev == "called" || prev == "named") && thingKinds()[prev2]:
 		return true
-	case nameBefore[prev] || nameAfter[next] || endsAny(strings.TrimRight(s[cs:a], " "), zhRoles, true) || startsAny(strings.TrimLeft(s[b:ce], " "), zhTitles):
+	case nameBefore()[prev] || nameAfter()[next] || endsAny(strings.TrimRight(s[cs:a], " "), zhRoles, true) || startsAny(strings.TrimLeft(s[b:ce], " "), zhTitles):
 		return false
-	case thingBefore[prev] || (prev == "to" || prev == "from" || prev == "with" || prev == "over") && thingVerbs[prev2] || thingAfter[next] || startsAny(strings.TrimLeft(s[b:ce], " "), zhThingAfter):
+	case thingBefore()[prev] || (prev == "to" || prev == "from" || prev == "with" || prev == "over") && thingVerbs()[prev2] || thingAfter()[next] || startsAny(strings.TrimLeft(s[b:ce], " "), zhThingAfter):
 		return true
 	}
 	clause := strings.ToLower(s[cs:a] + " " + s[b:ce])
-	if hasWord(clause, personWords) || containsAny(clause, zhPersonWords) {
+	if hasWord(clause, personWords()) || containsAny(clause, zhPersonWords) {
 		return false
 	}
 	return listOfThings(s, a) || namesOnly(s)
@@ -81,7 +82,7 @@ func listOfThings(s string, a int) bool {
 			t := strings.TrimLeft(s[start:end], " \t")
 			if i := listMarker(t); i > 0 {
 				l := strings.ToLower(t[i:])
-				if hasWord(l, thingWords) && !hasWord(l, personWords) {
+				if hasWord(l, thingWords()) && !hasWord(l, personWords()) {
 					return true
 				}
 			}
@@ -293,43 +294,49 @@ func wordSet(ws ...string) map[string]bool {
 	return m
 }
 
+// The larger context tables are only needed when classifying a name.
+// Build each once on first use, then share it read-only.
+func lazyWordSet(ws ...string) func() map[string]bool {
+	return sync.OnceValue(func() map[string]bool { return wordSet(ws...) })
+}
+
 var (
 	articles  = wordSet("the", "a", "an")
 	listJoins = wordSet("and", "or", "vs", "versus", "nor")
 
 	// nameBefore and nameAfter say the name next to them is a person's
-	nameBefore = wordSet("colleague", "coworker", "co-worker", "teammate", "friend", "boss", "manager", "wife", "husband",
+	nameBefore = lazyWordSet("colleague", "coworker", "co-worker", "teammate", "friend", "boss", "manager", "wife", "husband",
 		"mom", "mum", "dad", "mother", "father", "son", "daughter", "brother", "sister", "aunt", "uncle", "cousin",
 		"grandma", "grandpa", "boyfriend", "girlfriend", "fiance", "fiancee", "teacher", "student", "client", "customer",
 		"mr", "mrs", "ms", "miss", "dr", "prof", "dear", "hi", "hello", "hey", "thanks", "thank", "cc", "ask", "tell",
 		"told", "asked", "email", "emailed", "call", "called", "text", "texted", "meet", "met", "named", "by")
-	nameAfter = wordSet("said", "says", "told", "tells", "asked", "asks", "wrote", "writes", "replied", "thinks", "thought",
+	nameAfter = lazyWordSet("said", "says", "told", "tells", "asked", "asks", "wrote", "writes", "replied", "thinks", "thought",
 		"wants", "wanted", "likes", "liked", "loves", "prefers", "recommends", "recommended", "suggested", "mentioned",
 		"emailed", "texted", "called", "messaged", "lives", "works", "worked", "jr", "sr")
 
 	// thingBefore and thingAfter say the name next to them is a thing's.
 	// Words both may do (Mimi has, sync with Mimi, I like Mimi) are left to
 	// the sentence
-	thingBefore = wordSet("use", "uses", "using", "used", "install", "installed", "installing", "uninstall", "download",
+	thingBefore = lazyWordSet("use", "uses", "using", "used", "install", "installed", "installing", "uninstall", "download",
 		"downloaded", "downloading", "open", "opened", "launch", "launched", "buy", "bought", "try", "tried", "trying",
 		"app", "apps", "tool", "tools", "vs", "versus")
-	thingVerbs = wordSet("switch", "switched", "switching", "move", "moved", "moving", "migrate", "migrated", "migrating",
+	thingVerbs = lazyWordSet("switch", "switched", "switching", "move", "moved", "moving", "migrate", "migrated", "migrating",
 		"upgrade", "upgraded", "compare", "compared", "comparing", "import", "imported", "export", "exported")
-	thingAfter = wordSet("app", "apps", "application", "beta", "pro", "plus", "premium", "vs", "versus", "supports",
+	thingAfter = lazyWordSet("app", "apps", "application", "beta", "pro", "plus", "premium", "vs", "versus", "supports",
 		"syncs", "costs", "lets", "offers", "runs", "crashes", "crashed", "integrates", "exports", "imports")
 	// thingKinds before like, called or named make the name after them a
 	// thing's: apps like Cicada, an app called Mimi
-	thingKinds = wordSet("app", "apps", "application", "applications", "tool", "tools", "software", "editors", "clients",
+	thingKinds = lazyWordSet("app", "apps", "application", "applications", "tool", "tools", "software", "editors", "clients",
 		"plugin", "plugins", "extension", "extensions", "alternatives", "options")
 
 	// personWords in a name's sentence say a person is meant
-	personWords = wordSet("he", "she", "him", "her", "his", "hers", "himself", "herself",
+	personWords = lazyWordSet("he", "she", "him", "her", "his", "hers", "himself", "herself",
 		"colleague", "colleagues", "coworker", "teammate", "friend", "boss", "manager", "wife", "husband", "mom", "mum",
 		"dad", "mother", "father", "son", "daughter", "brother", "sister", "boyfriend", "girlfriend", "teacher",
 		"client", "customer", "mr", "mrs", "ms", "dr", "dear", "hi", "hello", "hey", "thanks", "regards", "cc",
 		"said", "says", "told", "tells", "asked", "emailed", "texted", "birthday", "married")
 	// thingWords in a list's other items say its items are things
-	thingWords = wordSet("app", "apps", "application", "applications", "software", "tool", "tools", "utility", "utilities",
+	thingWords = lazyWordSet("app", "apps", "application", "applications", "software", "tool", "tools", "utility", "utilities",
 		"plugin", "plugins", "extension", "extensions", "launcher", "widget", "widgets",
 		"macos", "ios", "ipados", "android", "mac", "iphone", "ipad", "windows", "linux", "download",
 		"install", "installed", "pricing", "subscription", "one-time", "trial", "license",
