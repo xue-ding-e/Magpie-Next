@@ -1,6 +1,7 @@
 package update
 
 import (
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -29,20 +30,33 @@ func fixtureFeed(key string) string {
 // legacyFixture selects the explicitly isolated HTTP server, or the
 // package-private server substituted by a transport test. A normal binary
 // and a public URL always fail fixtureEndpoint.
-func legacyFixture(key, testDefault string) string {
-	if os.Getenv(key) == "" && fixtureEndpoint(testDefault) {
-		return testDefault
+func legacyFixture(key, testDefault string) (string, error) {
+	if !testing.Testing() || key != "MAGPIE_UPDATE_FEED" && key != "MAGPIE_NOTES_FEED" {
+		return "", nil
 	}
-	return fixtureFeed(key)
+	raw := os.Getenv(key)
+	if raw == "" {
+		raw = testDefault
+	}
+	if !fixtureURL(raw) {
+		return "", nil
+	}
+	// A test that asks for a local feed must fail here if its roots
+	// escape the sandbox. Falling through would contact the public feed.
+	if !fixtureSandbox() {
+		return "", errors.New("update fixture requires an isolated temporary home")
+	}
+	return raw, nil
 }
 
 // fixtureEndpoint also bounds direct inherited transport fixtures. Keeping
 // this gate on the shared reader prevents a fallback from selecting an
 // upstream repository in an ordinary source or release build.
 func fixtureEndpoint(raw string) bool {
-	if !testing.Testing() || !fixtureSandbox() {
-		return false
-	}
+	return testing.Testing() && fixtureURL(raw) && fixtureSandbox()
+}
+
+func fixtureURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "http" || u.User != nil || u.Fragment != "" {
 		return false

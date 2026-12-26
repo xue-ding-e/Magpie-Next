@@ -35,6 +35,28 @@ func TestDefaultDistributionIsNext(t *testing.T) {
 	}
 }
 
+// A rejected local test feed must never fall through to the live repository.
+func TestFixtureFeedRefusalStaysOffline(t *testing.T) {
+	t.Setenv("MAGPIE_TEST_SANDBOX", "unusable")
+	t.Setenv("MAGPIE_UPDATE_FEED", "http://127.0.0.1:12345/latest")
+	t.Setenv("MAGPIE_NOTES_FEED", "http://notes.invalid/notes")
+	previous := client
+	client = &http.Client{Transport: nextTestTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("a rejected fixture reached the network transport")
+		return nil, context.Canceled
+	})}
+	t.Cleanup(func() { client = previous })
+	if _, err := Latest(t.Context()); err == nil {
+		t.Error("update accepted without a sandbox")
+	}
+	if _, err := NotesBetween(t.Context(), "", "0.1.15", "en"); err == nil {
+		t.Error("notes accepted without a sandbox")
+	}
+	if _, err := NotesBack(t.Context(), "0.1.15", 3, "en"); err == nil {
+		t.Error("history accepted without a sandbox")
+	}
+}
+
 func TestFixtureFeedScope(t *testing.T) {
 	for _, c := range []struct {
 		value string

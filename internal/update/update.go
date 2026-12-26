@@ -144,7 +144,11 @@ func LatestStable(ctx context.Context) (*Release, error) {
 }
 
 func latestForChannel(ctx context.Context, lang, channel string) (*Release, error) {
-	if feed := legacyFixture("MAGPIE_UPDATE_FEED", siteFeed); feed != "" {
+	feed, err := legacyFixture("MAGPIE_UPDATE_FEED", siteFeed)
+	if err != nil {
+		return nil, err
+	}
+	if feed != "" {
 		return latestAt(ctx, feed, lang, channel)
 	}
 	return latestNext(ctx, lang)

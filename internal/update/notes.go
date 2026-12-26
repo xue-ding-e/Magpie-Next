@@ -48,7 +48,11 @@ func NotesBetween(ctx context.Context, after, upto, lang string) ([]Note, error)
 // all before MostNotes keeps the newest, so a list cut short can say so
 // (sujingshen on X: 156 releases behind read "40 releases").
 func NotesBetweenTotal(ctx context.Context, after, upto, lang string) ([]Note, int, error) {
-	if legacyFixture("MAGPIE_NOTES_FEED", notesFeed) == "" {
+	feed, err := legacyFixture("MAGPIE_NOTES_FEED", notesFeed)
+	if err != nil {
+		return nil, 0, err
+	}
+	if feed == "" {
 		notes, err := nextNotes(ctx, after, upto, lang)
 		if err != nil {
 			return nil, 0, err
@@ -59,7 +63,7 @@ func NotesBetweenTotal(ctx context.Context, after, upto, lang string) ([]Note, i
 	if after != "" {
 		q.Set("after", after)
 	}
-	notes, err := askNotes(ctx, q, lang)
+	notes, err := askNotes(ctx, feed, q, lang)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -76,14 +80,18 @@ var BackCounts = []int{10, 20, 50, 100}
 // it, newest first, in lang. The site is asked for those alone (limit); one
 // from before it took a limit sends them all, and Back keeps n+1.
 func NotesBack(ctx context.Context, upto string, n int, lang string) ([]Note, error) {
-	if legacyFixture("MAGPIE_NOTES_FEED", notesFeed) == "" {
+	feed, err := legacyFixture("MAGPIE_NOTES_FEED", notesFeed)
+	if err != nil {
+		return nil, err
+	}
+	if feed == "" {
 		notes, err := nextNotes(ctx, "", upto, lang)
 		if err != nil {
 			return nil, err
 		}
 		return Back(notes, upto, n), nil
 	}
-	notes, err := askNotes(ctx, url.Values{"upto": {upto}, "limit": {strconv.Itoa(n + 1)}}, lang)
+	notes, err := askNotes(ctx, feed, url.Values{"upto": {upto}, "limit": {strconv.Itoa(n + 1)}}, lang)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +101,8 @@ func NotesBack(ctx context.Context, upto string, n int, lang string) ([]Note, er
 // askNotes is the site's list for q, each release's notes in lang, and
 // GitHub's (githubNotes) when the site's fails on Automatic; on Settings'
 // GitHub only, GitHub's, and the site isn't asked.
-func askNotes(ctx context.Context, q url.Values, lang string) ([]Note, error) {
-	feed := legacyFixture("MAGPIE_NOTES_FEED", notesFeed)
-	if feed == "" {
+func askNotes(ctx context.Context, feed string, q url.Values, lang string) ([]Note, error) {
+	if !fixtureEndpoint(feed) {
 		return nil, fmt.Errorf("release notes: no isolated fixture")
 	}
 	defaultSource := feed == notesFeed && fixtureEndpoint(githubAPI)

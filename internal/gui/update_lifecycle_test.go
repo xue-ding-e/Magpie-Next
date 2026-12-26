@@ -70,7 +70,7 @@ func heldNotesUpdater(t *testing.T, kind string) (*updater, *heldUpdateNotes, co
 	}
 	select {
 	case query := <-h.entered:
-		want := "after=0.1.10&lang=zh&upto=0.1.11"
+		want := "after=0.1.10&areas=1&lang=zh&tables=1&upto=0.1.11"
 		if kind == "relang" {
 			want = "lang=zh"
 		}
@@ -179,8 +179,8 @@ func TestUpdateAvailableFixtureEndsItsNotes(t *testing.T) {
 		lang := updates.notesIn
 		updates.mu.Unlock()
 		want := map[string]bool{
-			"after=0.1.10&lang=" + lang + "&upto=0.1.11": true,
-			"after=0.1.10&lang=" + lang + "&upto=0.1.12": true,
+			"after=0.1.10&areas=1&lang=" + lang + "&tables=1&upto=0.1.11": true,
+			"after=0.1.10&areas=1&lang=" + lang + "&tables=1&upto=0.1.12": true,
 		}
 		for range 2 {
 			select {
