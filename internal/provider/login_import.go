@@ -763,8 +763,18 @@ func importCodexSnapshot(ctx context.Context, e loginImport) (savedLogin, error)
 		}
 		reason = codexRefreshRecovery
 	}
+	// A renewed ID token identifies the workspace this sign-in actually
+	// reached. Do not let the file's old account_id mask a target mismatch.
+	// With no new identity, keep the snapshot's explicit workspace.
+	tokens := raw["tokens"].(map[string]any)
+	delete(tokens, "id_token")
 	if _, err := codexRefresh(ctx, raw, reason); err != nil {
 		return savedLogin{}, err
+	}
+	if id, _ := tokens["id_token"].(string); id == "" {
+		tokens["id_token"] = e.idToken
+	} else if ws := claimString(jwtClaims(id), "https://api.openai.com/auth", "chatgpt_account_id"); ws != "" {
+		tokens["account_id"] = ws
 	}
 	return codexSnapshotLogin(raw)
 }

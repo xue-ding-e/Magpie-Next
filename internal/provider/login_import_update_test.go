@@ -16,12 +16,16 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// codexRefreshProxy is a proxy that answers ChatGPT's token refresh
+// codexRefreshProxy rejects the snapshot's access token with a 401 to
+// exercise renewal through the same proxy. It answers the token refresh
 // itself, as OpenAI would: the refresh token "r-<who>@<workspace>#<n>"
 // is a sign-in to that account, renewed to "n-<who>@<workspace>". It
 // tells what it was asked.
 func codexRefreshProxy(t *testing.T) (*httptest.Server, func() []string) {
 	t.Helper()
+	old := CodexBase
+	CodexBase = "http://usage.invalid/codex"
+	t.Cleanup(func() { CodexBase = old })
 	var mu sync.Mutex
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +34,10 @@ func codexRefreshProxy(t *testing.T) (*httptest.Server, func() []string) {
 		mu.Lock()
 		seen = append(seen, r.URL.String())
 		mu.Unlock()
+		if r.Method == http.MethodGet && r.URL.String() == "http://usage.invalid/wham/usage" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		rt, _, _ := strings.Cut(body["refresh_token"], "#")
 		who, ws, ok := strings.Cut(strings.TrimPrefix(rt, "r-"), "@")
 		if !ok {
@@ -49,6 +57,10 @@ func codexRefreshProxy(t *testing.T) (*httptest.Server, func() []string) {
 		defer mu.Unlock()
 		return slices.Clone(seen)
 	}
+}
+
+func checkedThenRefreshed(got []string) bool {
+	return slices.Equal(got, []string{"http://usage.invalid/wham/usage", "http://auth.openai.invalid/oauth/token"})
 }
 
 func codexIDToken(email, ws string) string {
@@ -135,7 +147,7 @@ func TestImportUpdatesTheAccountThroughItsProxy(t *testing.T) {
 			if len(rs) != 1 || rs[0].Status != "updated" || rs[0].User != plus {
 				t.Fatalf("results %+v, want %s updated", rs, plus)
 			}
-			if got := plusSaw(); len(got) != 1 || !strings.Contains(got[0], "auth.openai.invalid") {
+			if got := plusSaw(); !checkedThenRefreshed(got) {
 				t.Fatalf("the account's proxy saw %q", got)
 			}
 			if got, d := teamSaw(), dialed(); len(got) != 0 || len(d) != 0 {
@@ -190,7 +202,7 @@ func TestImportNewAccountThroughTheSubscriptionsProxy(t *testing.T) {
 	if importStatuses(rs) != "b@example.com:added" {
 		t.Fatalf("results %+v", rs)
 	}
-	if got, d := subSaw(), dialed(); len(got) != 1 || len(d) != 0 {
+	if got, d := subSaw(), dialed(); !checkedThenRefreshed(got) || len(d) != 0 {
 		t.Fatalf("the subscription's proxy saw %q, dialed direct %q", got, d)
 	}
 	if ls := savedByWorkspace(t, "ws-b"); len(ls) != 1 || !ls[0].On {
@@ -255,7 +267,7 @@ func TestImportTargetUpdatesThatAccountOnly(t *testing.T) {
 	if !strings.Contains(rs[0].Error, "ws-team") || !strings.Contains(rs[2].Error, "doesn't say") {
 		t.Fatalf("reasons %q %q", rs[0].Error, rs[2].Error)
 	}
-	if got, other, d := plusSaw(), teamSaw(), dialed(); len(got) != 1 || len(other) != 0 || len(d) != 0 {
+	if got, other, d := plusSaw(), teamSaw(), dialed(); !checkedThenRefreshed(got) || len(other) != 0 || len(d) != 0 {
 		t.Fatalf("asked through the Plus proxy %q, the Team one %q, direct %q", got, other, d)
 	}
 	if codexRefreshOf(t, "ws-plus") != "n-a@ws-plus" || codexRefreshOf(t, "ws-team") != "r-a@ws-team" || len(savedByWorkspace(t, "ws-b")) != 0 {
@@ -268,7 +280,7 @@ func TestImportTargetUpdatesThatAccountOnly(t *testing.T) {
 	if err != nil || importStatuses(rs) != "b@example.com:rejected" || !strings.Contains(rs[0].Error, "no ChatGPT account") {
 		t.Fatalf("%+v %v", rs, err)
 	}
-	if len(savedByWorkspace(t, "ws-b")) != 0 || len(plusSaw()) != 1 {
+	if len(savedByWorkspace(t, "ws-b")) != 0 || !checkedThenRefreshed(plusSaw()) {
 		t.Fatal("an account magpie didn't have was added, or ChatGPT asked")
 	}
 
@@ -289,7 +301,7 @@ func TestImportTargetCheckedAfterTheRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 1 || rs[0].Status != "rejected" || !strings.Contains(rs[0].Error, "ws-other") || len(plusSaw()) != 1 {
+	if len(rs) != 1 || rs[0].Status != "rejected" || !strings.Contains(rs[0].Error, "ws-other") || !checkedThenRefreshed(plusSaw()) {
 		t.Fatalf("%+v", rs)
 	}
 	if codexRefreshOf(t, "ws-plus") != "r-a@ws-plus" || len(savedByWorkspace(t, "ws-other")) != 0 {
@@ -309,7 +321,7 @@ func TestImportProxyIsThisImportsOnly(t *testing.T) {
 	if err != nil || importStatuses(rs) != plus+":updated" {
 		t.Fatalf("%+v %v", rs, err)
 	}
-	if got, a, b, d := mineSaw(), plusSaw(), teamSaw(), dialed(); len(got) != 1 || len(a)+len(b)+len(d) != 0 {
+	if got, a, b, d := mineSaw(), plusSaw(), teamSaw(), dialed(); !checkedThenRefreshed(got) || len(a)+len(b)+len(d) != 0 {
 		t.Fatalf("this import's proxy saw %q; the account's %q, the other's %q, direct %q", got, a, b, d)
 	}
 	if ps, _ := storedPicks("codex"); ps.Proxy != "" || len(ps.AccountProxies) != 2 || strings.Contains(ps.AccountProxies[accountKey(plus)]+ps.AccountProxies[accountKey(team)], mine.URL) {
@@ -319,7 +331,7 @@ func TestImportProxyIsThisImportsOnly(t *testing.T) {
 		t.Fatal("the global proxy changed")
 	}
 	bad := "ftp://nowhere"
-	if _, err := ImportLoginsWith(context.Background(), "codex", []string{codexAuthFile("a@example.com", "ws-plus", "r-a@ws-plus#3")}, ImportOptions{Proxy: &bad}); err == nil || len(mineSaw()) != 1 {
+	if _, err := ImportLoginsWith(context.Background(), "codex", []string{codexAuthFile("a@example.com", "ws-plus", "r-a@ws-plus#3")}, ImportOptions{Proxy: &bad}); err == nil || !checkedThenRefreshed(mineSaw()) {
 		t.Fatalf("a proxy magpie can't use was taken: %v", err)
 	}
 }

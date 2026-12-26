@@ -94,6 +94,9 @@ handling. Next first verifies a Codex snapshot's existing access token against t
 account usage endpoint, without consuming its refresh token. A missing access
 token or an explicit 401 permits renewal; 403, 429, 5xx, invalid responses,
 cancellation and local identity errors do not. Access-only import never renews.
+A verified snapshot keeps the selected workspace. When renewal returns a new
+workspace identity, the target check uses it and rejects a different seat
+before saving. Without a new identity the selected workspace stays in effect.
 Claude's newer-kept-login protection is unchanged. Independent tools must not
 renew the same OAuth session concurrently; separate sign-ins are needed for
 continued independent use. The [GUI](gui-shell.md#next-additions-over-the-upstream-shell)
