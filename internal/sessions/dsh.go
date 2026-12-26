@@ -41,13 +41,49 @@ import (
 // inherited. They count where they were first written. dsh has no command
 // that picks up a session by its id.
 
-// DshDir is dsh's folder: $DSH_HOME, else ~/.dsh.
+// DshDir is dsh's folder: $DSH_HOME, else $DSH_NEXT_HOME, else ~/.dsh-next
+// when DSH Next has made one, else ~/.dsh.
 func DshDir() string {
-	if d := appdir.Getenv("DSH_HOME"); d != "" {
-		return expandHome(d)
-	}
 	home, _ := os.UserHomeDir()
+	return DshDirIn(home, appdir.Getenv)
+}
+
+// DshDirIn is DshDir for home and getenv, so the agent row, the library's
+// targets and session discovery all resolve DSH Next's home as DSH Next
+// does. DSH_HOME comes first (DSH Next sets it for its children, and a
+// terminal can point magpie at any dsh home); then DSH_NEXT_HOME, the
+// custom data folder DSH Next itself reads; then ~/.dsh-next when DSH Next
+// has run here (it copies an older ~/.dsh there on its first run and keeps
+// the source, so the two can coexist); else the upstream ~/.dsh.
+func DshDirIn(home string, getenv func(string) string) string {
+	if getenv == nil {
+		getenv = appdir.Getenv
+	}
+	if d := strings.TrimSpace(getenv("DSH_HOME")); d != "" {
+		return expandHomeFor(home, d)
+	}
+	if d := strings.TrimSpace(getenv("DSH_NEXT_HOME")); d != "" {
+		return expandHomeFor(home, d)
+	}
+	if home != "" {
+		next := filepath.Join(home, ".dsh-next")
+		if fi, err := os.Stat(next); err == nil && fi.IsDir() {
+			return next
+		}
+	}
 	return filepath.Join(home, ".dsh")
+}
+
+// expandHomeFor expands a leading tilde against home, as DSH_HOME and
+// DSH_NEXT_HOME may be written by hand in a shell.
+func expandHomeFor(home, p string) string {
+	if p == "~" && home != "" {
+		return home
+	}
+	if home != "" && (strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) {
+		return filepath.Join(home, p[2:])
+	}
+	return p
 }
 
 // session.jsonl, session.v3.jsonl.zstd, …
