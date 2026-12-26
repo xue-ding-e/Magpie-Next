@@ -44,6 +44,8 @@ type holeConn struct {
 	dead       atomic.Bool
 	stuck      chan struct{}
 	stuckOnce  sync.Once
+	stop       chan struct{}
+	stopOnce   sync.Once
 	// after: once a frame with this is relayed to magpie, the connection
 	// dies
 	after atomic.Pointer[string]
@@ -62,6 +64,7 @@ func newHole(t *testing.T, to string) *hole {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for _, c := range h.conns {
+			c.stopOnce.Do(func() { close(c.stop) })
 			c.client.Close()
 			c.up.Close()
 		}
@@ -80,7 +83,7 @@ func (h *hole) serve() {
 			client.Close()
 			continue
 		}
-		c := &holeConn{client: client, up: up, stuck: make(chan struct{})}
+		c := &holeConn{client: client, up: up, stuck: make(chan struct{}), stop: make(chan struct{})}
 		h.mu.Lock()
 		c.after.Store(h.after)
 		h.conns = append(h.conns, c)
@@ -96,7 +99,8 @@ func (c *holeConn) toUp() {
 		select {
 		case <-c.stuck:
 			// takes nothing more: what magpie writes stays in its buffers
-			select {}
+			<-c.stop
+			return
 		default:
 		}
 		n, err := c.client.Read(buf)
