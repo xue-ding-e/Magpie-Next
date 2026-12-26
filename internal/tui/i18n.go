@@ -469,6 +469,7 @@ var zh = map[string]string{
 	"edit rule":                            "编辑规则",
 	"take out":                             "移出",
 	"effort":                               "推理强度",
+	"gateway effort":                       "网关推理强度",
 	"stays":                                "会话保持",
 	"usage":                                "用量",
 	"today":                                "今天",
