@@ -47,6 +47,10 @@ type Target struct {
 	Front  string
 	MCP    *mcpFile
 	Skills string // the folder the agent finds skills in
+	// defaultSkills is the detected folder when the user can choose
+	// another one. An unavailable choice must never redirect a write.
+	defaultSkills string
+	skillDirErr   error
 	// SkillsAlso are agents whose skills this one reads as well, as
 	// OpenCode reads Claude Code's.
 	SkillsAlso []string
@@ -1432,13 +1436,16 @@ var detectAgents = agent.All
 // starting the distro, but the page lists them (asleepView). Each running
 // one's places are kept for when it is stopped (keepShape). Each agent's
 // command is looked for under one stamp of the PATH folders (proc.Steady).
-func targetsAsleep(gone bool) (out []*Target, asleep []*agent.Agent) {
-	proc.Steady(func() { out, asleep = targetsAsleepNow(gone) })
-	return out, asleep
+func targetsAsleep(gone bool) ([]*Target, []*agent.Agent) {
+	dirs, err := savedSkillDirs()
+	if err != nil {
+		return nil, nil
+	}
+	return (&Library{SkillDirs: dirs}).targetsAsleep(gone)
 }
 
-func targetsAsleepNow(gone bool) ([]*Target, []*agent.Agent) {
-	out, asleep, _ := targetsLooked(gone)
+func (l *Library) targetsAsleep(gone bool) (out []*Target, asleep []*agent.Agent) {
+	proc.Steady(func() { out, asleep, _ = targetsLooked(gone, l.SkillDirs) })
 	return out, asleep
 }
 
@@ -1446,7 +1453,8 @@ func targetsAsleepNow(gone bool) ([]*Target, []*agent.Agent) {
 // because a look at whether they are here hasn't answered (agent's
 // detectWait): such an agent may be here, with a config nothing read.
 func knownTargets() (out []*Target, unknown []string) {
-	proc.Steady(func() { out, _, unknown = targetsLooked(false) })
+	// Only the MCP files are consulted when ending server processes.
+	proc.Steady(func() { out, _, unknown = targetsLooked(false, nil) })
 	return out, unknown
 }
 
@@ -1465,7 +1473,7 @@ func here(a *agent.Agent) (ok, known bool) {
 	return false, dk && sk
 }
 
-func targetsLooked(gone bool) ([]*Target, []*agent.Agent, []string) {
+func targetsLooked(gone bool, dirs map[string]string) ([]*Target, []*agent.Agent, []string) {
 	var out []*Target
 	var asleep []*agent.Agent
 	var unknown []string
@@ -1539,6 +1547,9 @@ func targetsLooked(gone bool) ([]*Target, []*agent.Agent, []string) {
 		}
 	}
 	out = oneClient(out)
+	for _, t := range out {
+		t.useSkillDir(dirs)
+	}
 	agySharedBoth(out)
 	readsWith(out)
 	sameWith(out)
@@ -1616,6 +1627,7 @@ func (l *Library) held(have []*Target) []*Target {
 		}
 		in[a.ID] = true
 		if t := targetOf(a); t != nil && t.open() {
+			t.useSkillDir(l.SkillDirs)
 			// what it was given is still where magpie put it: an
 			// uninstall that took the agent's folders with it took
 			// magpie's things too, and the agent holds nothing (windy on
@@ -1847,6 +1859,11 @@ func since(v, first string) bool { return v != "" && !agent.Newer(first, v) }
 func (t *Target) indexed() bool { return t.Desktop != nil || t.OMB != "" }
 
 func (t *Target) readsSharedDir() bool {
+	// A fork that reads a different folder may not read ~/.agents/skills.
+	// A tick must reach the folder the user explicitly chose.
+	if t.redirectedSkills() {
+		return false
+	}
 	return t.SharedToo || slices.Contains(readsShared, t.Agent.ID)
 }
 
@@ -1874,6 +1891,13 @@ func agySharedBoth(ts []*Target) {
 func readsWith(ts []*Target) {
 	real := make([]string, len(ts))
 	for i, t := range ts {
+		// OpenCode reads Claude Code's usual folder, for example. It
+		// doesn't follow Claude Code to a new one chosen in the Library.
+		if t.redirectedSkills() {
+			for _, o := range ts {
+				o.SkillsAlso = slices.DeleteFunc(o.SkillsAlso, func(id string) bool { return id == t.Agent.ID })
+			}
+		}
 		if t.Skills != "" {
 			real[i] = realDir(t.Skills)
 		}
@@ -1903,9 +1927,12 @@ func (t *Target) open() bool {
 		t.MCP, t.MCPVia = nil, ""
 	}
 	if t.Skills != "" && agent.Taken(t.Skills) {
+		if t.localSkillFolder() {
+			t.defaultSkills = t.Skills
+		}
 		t.Skills, t.SkillsAlso = "", nil
 	}
-	return t.Instructions != "" || t.MCP != nil || t.Skills != ""
+	return t.Instructions != "" || t.MCP != nil || t.Skills != "" || t.defaultSkills != ""
 }
 
 func targetByID(id string) *Target {

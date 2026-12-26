@@ -145,6 +145,54 @@ skill's original relative path (`skillPickerList`, `library-pick-scroll.test.cjs
    than "every agent already has it" (#9047,
    `TestLibraryAgentSelectionSavedWithoutLocalWrites`).
 
+### Skill folders on this computer
+
+Open **Library → Skills → Skill router → Skill folders** or the
+**Skill folders** shortcut in **In the library**. Choose **Edit** next to
+a local agent or profile. Enter the folder the agent already reads, with one
+subfolder per skill. The desktop app can also choose it with the system
+folder picker. This works with an empty library. **Use default** and
+**Save** restore detection, including changes to the agent's home since
+the last edit. The CLI has the same controls.
+
+```sh
+magpie library skill dir
+magpie library skill dir dsh
+magpie library skill dir dsh "~/my-dsh/skills"
+magpie library skill dir dsh --default
+```
+
+[`SetSkillDir`](../../internal/library/skill_dirs.go) saves a full path by
+agent ID in `library.json`'s `skillDirs`. The library sync bundle leaves
+these choices on their own computer. As before, a synced computer's
+agent list can describe its effective paths to other computers.
+[`AgentView`](../../internal/library/sync.go) returns `defaultSkills` on
+configurable rows, `skillDir` for an explicit choice and `skills` for
+the usable folder. [The page](../../internal/gui/assets/plugins/library/client.js)
+posts `{agent, dir}` or `{agent, reset: true}` to
+[`/api/library/skills/dir`](../../internal/gui/library.go).
+
+After matching plugin agents to their clients, the Library uses the
+chosen folder for discovery, links, copies and the
+[skill router](skill-router.md). A fork with a different private folder
+gets its selected skills there even if the original client also reads
+`~/.agents/skills`. Agents sharing a folder still follow the
+[`twins` rules](../../internal/library/twins.go). The setting leaves the
+project layout and the agent's home alone. For instance, DSH's default
+still follows [DSH home detection](agent-wiring.md), and changing its skill
+folder leaves its sessions, instructions and gateway configuration there.
+WSL, indexed stores and LiveAgent keep their own installation rules.
+
+Use an absolute path or one beginning with `~/`. A file, a single skill,
+the library's own storage and an existing project's skills folder are
+refused. A saved path that becomes unusable reports a sync problem.
+Saving also syncs existing assignments. It takes edits from the previous
+copies first, then retires entries it still owns in the previous private
+folder after successful delivery. A conflicting skill follows the existing
+conflict setting, which asks by default. See [folder tests](../../internal/library/skill_dirs_test.go),
+[route tests](../../internal/gui/library_skill_dirs_test.go) and
+[the editor test](../../internal/gui/tests/skill-where.test.cjs).
+
 ## Constraints and failure behavior
 
 - Project sync removes complete Magpie blocks in `.gitignore` and
@@ -207,7 +255,7 @@ skill's original relative path (`skillPickerList`, `library-pick-scroll.test.cjs
   - An argument with a default that would be filled in isn't `required` in the schema a client is listed (`Server.Relax`), or a client that checks its calls would refuse one before magpie sees it. The value isn't put in the schema, as it may be private.
   - They are kept as the server's `env` is: a backup without keys has the values under secret-looking names emptied (`Tools.Blank`) and filled in again from this computer's (`Tools.Filled`); a full backup and the sync between the user's own computers carry them; another magpie and a project's export get none. The page has them only in the open fold, and no log line or telemetry has a value. A rename and the editor's save keep them. A magpie from before them ignores the field, and drops it when it saves the library, as it does `disabledTools`.
   - In the page each is in a fold under the tool in the server's list of tools (`toolArgs` in client.js), beside whose name are the names of those set, amber for one that isn't filled in. The fields are the schema's arguments: a menu for an enum or a boolean, else a text field. A tool whose schema names no arguments has no fold. The CLI and the TUI can't turn a single tool off, and have no command for these either.
-- DeepSeek Harness takes instructions, MCP servers, skills and hooks from the Library. It uses the [same data directory as the agent](agent-wiring.md), including the separate DSH Next folder (`TestDshNextSkillTarget`). Subagents, slash commands, rules, env, project MCP files and Claude Code plugins stay off for it: dsh reads no folder or file of its own for any of them (its subagents are presets inside a profile's patch list, which magpie doesn't write; `projectMCPFiles` has no dsh file since its servers are profile patch rows, one set for all projects), so there is nothing magpie could write that dsh reads for a project or an agent. Checked against dsh 0.2.2-rc.5 and again at 0.2.3-alpha.4 (@eiyuuzaki2333 on X).
+- DeepSeek Harness takes instructions, MCP servers, skills and hooks from the Library. By default it uses the [same data directory as the agent](agent-wiring.md), including the separate DSH Next folder (`TestDshNextSkillTarget`). Subagents, slash commands, rules, env, project MCP files and Claude Code plugins stay off for it: dsh reads no folder or file of its own for any of them (its subagents are presets inside a profile's patch list, which magpie doesn't write; `projectMCPFiles` has no dsh file since its servers are profile patch rows, one set for all projects), so there is nothing magpie could write that dsh reads for a project or an agent. Checked against dsh 0.2.2-rc.5 and again at 0.2.3-alpha.4 (@eiyuuzaki2333 on X).
 - cc-haha reads Claude Code's `settings.json` hooks and its `agents/` and `commands/` folders from the same `CLAUDE_CONFIG_DIR` (`getSettingsFilePathForSource`, `loadMarkdownFilesForSubdir` at NanmiCoder/cc-haha da8fac8), so hooks, subagents and slash commands ticked for Claude Code reach it as they are. They aren't listed under cc-haha's own name, since a tick for only one of the two would still give both: with no Claude Code found, it has none of them from the Library.
 - With the MCP router on (`MCPHub`), an agent that takes a Streamable HTTP server is given magpie's one `magpie` entry in place of the Library servers ticked for it, and each server's own entry again when it is turned off. One that can't, or has an entry called magpie of its own, or whose library has a server called magpie, keeps each server's own entry, and the page says why ([MCP router](mcp-router.md)).
 - A gateway key held to some MCP servers and tools (wakaka on Discord) reaches through the router only those: the gateway holds each hub tool to the Library server behind it (see [gateway routing](gateway-routing.md)). The key editor lists every Library server, the hub's or not, with the tools it last listed (`KeyMCPServers`, from the router's cards); a server that never listed shows no tools and can still be given whole.

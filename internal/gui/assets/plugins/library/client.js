@@ -1572,6 +1572,7 @@ magpie.plugin("library", (ctx) => {
     const name = rest.join(":");
     if (kind === "instructions") return t("Instructions");
     if (kind === "mcp") return name ? t("MCP server {name}", { name }) : t("MCP servers");
+    if (kind === "skills") return t("Skills");
     if (kind === "skill") return t("Skill {name}", { name });
     if (kind === "hook") return t("Hook {name}", { name });
     if (kind === "subagent") return t("Subagent {name}", { name });
@@ -10311,6 +10312,7 @@ magpie.plugin("library", (ctx) => {
       // the router's row, always: hidden while the library had no skill,
       // the owner (11-23) found no row and took it for no such feature
       body.append(...skillRouterPart());
+      if (skillDirAgents().length) body.append(skillDirRow());
       // one Advanced fold for the whole Skills tab (#9872)
       if (lib.skills.length || lib.skillRouter) body.append(skillMorePart());
       return;
@@ -10324,9 +10326,12 @@ magpie.plugin("library", (ctx) => {
       body.append(...native);
       return;
     }
-    body.append(intro(agentless()
+    const lead = intro(agentless()
       ? t("A magpie on another computer that adds this one as a provider, with Use its skills and prompts on, takes these skills and gives them to its agents.")
-      : t("A skill is a folder with a SKILL.md an agent loads when it's needed. The library keeps each one once and links it into the agents you pick.")));
+      : t("A skill is a folder with a SKILL.md an agent loads when it's needed. The library keeps each one once and links it into the agents you pick."));
+    // A wrong folder can leave the list empty, even before the first install.
+    if (skillDirAgents().length) lead.append(" ", button(t("Skill folders"), "action lib-skilldirs", openSkillDirs));
+    body.append(lead);
     body.append(...newFoundPart());
     body.append(installCard());
     // an empty library: what the agents have already is a part away
@@ -12923,6 +12928,100 @@ magpie.plugin("library", (ctx) => {
       ? t("Every skill on here is linked into ~/.agents/skills too: each agent that reads that folder has every skill, whatever is ticked. The files stay in the library.")
       : t("Each agent gets the skills ticked for it, in its own folder.")));
     return bar;
+  }
+
+  // An agent's user-wide folder on this machine, including each profile
+  // separately even when two currently share a folder and a single chip.
+  const skillDirAgents = () => shownAgents().filter((a) => a.defaultSkills && !a.asleep);
+  const skillDirHint = () => t("Choose where magpie reads and installs skills for each agent on this computer. Project folders and agent settings stay as they are.");
+  function skillDirRow() {
+    const list = el("div", "list lib-list lib-hublist");
+    const row = el("div", "row lib-row lib-hub lib-dirrow");
+    const who = el("div", "who");
+    who.append(el("div", "name", t("Skill folders")), el("div", "sub wraps", skillDirHint()));
+    const edit = button(t("Edit"), "action lib-skilldirs", openSkillDirs);
+    edit.setAttribute("aria-label", t("Skill folders"));
+    row.append(glyph(GLYPH.folder), who, edit);
+    list.append(row);
+    return list;
+  }
+
+  function openSkillDirs() {
+    const ed = el("div", "editor lib-editor lib-byagent-sheet lib-dirlist");
+    const head = el("div", "ehead");
+    head.append(glyph(GLYPH.folder), el("b", "", t("Skill folders")));
+    const list = el("div", "list lib-list lib-byagent-list");
+    for (const a of skillDirAgents()) {
+      const row = el("div", "row lib-row lib-byagent-row");
+      row.dataset.agent = a.id;
+      const who = el("div", "who"), name = el("div", "name", a.name);
+      if (!a.skills) name.append(tag(t("Not written"), "warn", fileProblem(a.id, "skills")));
+      else if (a.skillDir) name.append(tag(t("Custom")));
+      const dir = a.skillDir || a.defaultSkills;
+      const path = el("div", "sub mono", tilde(dir));
+      path.title = dir;
+      who.append(name, pathMenu(path, dir, !!a.skills && !web));
+      const edit = button(t("Edit"), "action lib-updall", () => editSkillDir(a));
+      edit.setAttribute("aria-label", t("Edit {name}", { name: a.name }));
+      row.append(agentIcon(a.icon), who, edit);
+      list.append(row);
+    }
+    const bar = el("div", "bar");
+    bar.append(el("span", "grow"), button(t("Done"), "primary", closeLibModal));
+    ed.append(head, el("p", "lib-confirm", skillDirHint()), list, bar);
+    modal = { dirty: () => false };
+    openLib(ed);
+  }
+
+  function editSkillDir(a) {
+    const ed = el("div", "editor lib-editor lib-diredit");
+    const head = el("div", "ehead");
+    head.append(agentIcon(a.icon), el("b", "", t("Skill folder for {agent}", { agent: a.name })));
+    const err = el("div", "editor-error"), line = el("div", "lib-pair");
+    const path = field2(a.skillDir, a.defaultSkills, () => refresh());
+    path.classList.add("mono");
+    line.append(path);
+    if (!web) line.append(button(t("Choose…"), "", async () => {
+      try {
+        const r = await api("library/skills/choose", {});
+        if (r.dir) { path.value = r.dir; refresh(); }
+      } catch (e) { err.textContent = e.message; }
+    }));
+    ed.append(head, el("p", "lib-confirm", t("Choose the folder with one subfolder per skill. Saving syncs the selected skills. Agents using the same folder share its skills.")),
+      ...field(t("Skill folder"), line), ...field(t("Detected folder"), el("div", "hint mono lib-dirdefault", a.defaultSkills)), err);
+    const bar = el("div", "bar");
+    const reset = button(t("Use default"), "lib-dirreset", () => { path.value = ""; refresh(); });
+    const go = button(t("Save"), "primary", save);
+    bar.append(reset, el("span", "grow"), button(t("Cancel"), "", closeLibModal), go);
+    ed.append(bar);
+    const dirty = () => path.value.trim() !== (a.skillDir || "");
+    function refresh() {
+      err.textContent = "";
+      reset.disabled = !path.value.trim();
+      go.disabled = !dirty();
+    }
+    async function save() {
+      if (go.disabled) return;
+      const dir = path.value.trim();
+      const held = [...ed.querySelectorAll("button, input")].filter((b) => !b.disabled);
+      for (const b of held) b.disabled = true;
+      err.textContent = "";
+      saving(go, t("Saving…"));
+      try {
+        const v = await api("library/skills/dir", dir ? { agent: a.id, dir } : { agent: a.id, reset: true });
+        take(v);
+        report(v.result, t("Skill folder saved for {agent}", { agent: a.name }));
+        if (ed.isConnected) closeLibModal(true);
+        render();
+      } catch (e) {
+        err.textContent = e.message;
+        for (const b of held) b.disabled = false;
+        doneSaving(go);
+      }
+    }
+    refresh();
+    modal = { save, dirty };
+    openLib(ed);
   }
 
   // Updates by themselves (0xYaCo on X): with the switch on, magpie checks

@@ -66,6 +66,9 @@ type Library struct {
 	// copy (#896, skill_how.go)
 	CopySkills bool              `json:"copySkills,omitempty"`
 	SkillHow   map[string]string `json:"skillHow,omitempty"`
+	// SkillDirs overrides the user-wide skills folder of a local agent
+	// or profile. Like SkillHow, these paths stay out of Collect.
+	SkillDirs map[string]string `json:"skillDirs,omitempty"`
 	// SharedSkills puts every skill on here in ~/.agents/skills too, as
 	// magpie's link to the library's folder, for every agent and tool
 	// that reads it (usrname1833, skills_shared.go). This computer's
@@ -151,6 +154,8 @@ type Library struct {
 	// listed under the agents' own or offered to take over. None by
 	// default. This computer's own, as FoundLeft is
 	FoundSkip []string `json:"foundSkip,omitempty"`
+	// movingSkills holds the previous folder for this change alone.
+	movingSkills *skillMove
 	// kept is where a change put what it kept aside before the sync, for
 	// the sync to keep the agents' files beside it
 	kept *backups

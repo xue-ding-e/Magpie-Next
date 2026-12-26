@@ -1327,7 +1327,8 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			ID     string            // a market server's, or a market skill's in its repository
 			Job    string            // the page's name for an install's download, to watch and stop it (download.go)
 			Values map[string]string // what a market server needs
-			Dir    string            // a project's folder
+			Dir    string            // a project's folder or an agent's skills folder
+			Reset  bool              // use the detected skills folder again
 			Instr  *string           `json:"instr"` // a project's own instructions (projects/instructions)
 			With   *[]string         `json:"with"`  // the other projects that share them (projects/instructions)
 			Copy   bool              // a project gets copies, not links
@@ -1643,6 +1644,19 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			res, err = library.UseLibrarySkills(oneOrMore(in.Name, in.Names), in.Agent)
 		case "skills/how":
 			res, err = library.SetSkillHow(in.Agent, in.How)
+		case "skills/choose":
+			var dir string
+			titles := [...]string{"Choose a skills folder", "选择技能目录", "選擇技能目錄", "スキルフォルダを選択", "Skill-Ordner auswählen", "Skill 폴더 선택"}
+			if dir, err = w.ChooseFolder(titles[langIndex(trayLang(settings.Shared().Lang, systemLang))]); err == nil {
+				writeJSON(rw, map[string]string{"dir": dir})
+				return
+			}
+		case "skills/dir":
+			if in.Reset != (in.Dir == "") {
+				err = errors.New("choose a skills folder or reset to the detected folder")
+				break
+			}
+			res, err = library.SetSkillDir(in.Agent, in.Dir)
 		case "skills/where":
 			// each agent's own folder, or ~/.agents/skills too (skills_shared.go)
 			res, err = library.SetSkillsWhere(in.How)

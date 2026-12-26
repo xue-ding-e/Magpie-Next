@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -144,9 +145,13 @@ func (l *Library) sync() *Result {
 	if b == nil {
 		b = newBackups()
 	}
-	all := Targets()
+	all, _ := l.targetsAsleep(false)
 	for _, step := range syncSteps(all, l.held(all), b, res) {
 		step(l)
+	}
+	if l.movingSkills != nil {
+		l.movingSkills.finish(all, res)
+		l.movingSkills = nil
 	}
 	res.Backup = b.dir
 	if b.dir != "" {
@@ -166,7 +171,7 @@ func (l *Library) syncMCPOnly() *Result {
 	if b == nil {
 		b = newBackups()
 	}
-	all := Targets()
+	all, _ := l.targetsAsleep(false)
 	l.carryCovered(all) // a plugin's agent that is a client listed already (one_client.go)
 	l.twinsWhole(all)
 	for _, t := range all {
@@ -256,7 +261,13 @@ func syncSteps(all, gone []*Target, b *backups, res *Result) []func(*Library) {
 	// an edit made in an agent's copy of a skill goes to the library first,
 	// for the others to get rather than be undone (takeEdits); one in a
 	// gone agent's copy too, before that copy is taken out
-	steps = append(steps, func(l *Library) { l.takeEdits(append(slices.Clone(all), gone...), res) })
+	steps = append(steps, func(l *Library) {
+		read := append(slices.Clone(all), gone...)
+		if l.movingSkills != nil {
+			read = append(read, l.movingSkills.old)
+		}
+		l.takeEdits(read, res)
+	})
 	// each only for what it still holds on disk (Target.left): a place
 	// the uninstall took away is never made again to take nothing out
 	for _, t := range gone {
@@ -406,6 +417,11 @@ func Sync() (*Result, error) {
 		if err != nil {
 			return err
 		}
+		// A folder change ran its own sync while this one let go of the
+		// lock. Don't write through the previous targets again.
+		if memo != nil && !maps.Equal(memo.SkillDirs, l.SkillDirs) {
+			return fmt.Errorf("skill folders changed during sync, please sync again")
+		}
 		if memo != nil && mu.held == heldAt+1 {
 			memo.cacheMu.Lock()
 			hashes := memo.hashes
@@ -424,7 +440,7 @@ func Sync() (*Result, error) {
 	}
 	// the agents are found under the lock, as a change finds them
 	var npxDirs map[string]bool
-	if err := step(func(l *Library) { all = Targets(); gone = l.held(all); npxDirs = l.npxDirs() }); err != nil {
+	if err := step(func(l *Library) { all, _ = l.targetsAsleep(false); gone = l.held(all); npxDirs = l.npxDirs() }); err != nil {
 		return nil, err
 	}
 	// the plugins given whole to the agents with plugins of their own,
@@ -706,6 +722,10 @@ type AgentView struct {
 	Instructions string `json:"instructions,omitempty"`
 	MCP          string `json:"mcp,omitempty"`
 	Skills       string `json:"skills,omitempty"`
+	// DefaultSkills is the automatic path for a configurable target.
+	// SkillDir is its local override, even while it can't be opened.
+	DefaultSkills string `json:"defaultSkills,omitempty"`
+	SkillDir      string `json:"skillDir,omitempty"`
 	// ProjectSkills is the folder in a project it reads skills from
 	ProjectSkills string `json:"projectSkills,omitempty"`
 	// ProjectMCP is the file, in a project, it reads MCP servers from
@@ -1128,7 +1148,7 @@ func readView(problems []Problem, kind readKind) (*View, error) {
 	}
 	// the agents are found once for the whole read: finding them looks
 	// through every agent's folders, in WSL too (#1624)
-	targets, asleep := targetsAsleep(false)
+	targets, asleep := l.targetsAsleep(false)
 	v := &View{Agents: []AgentView{}, Servers: []ServerView{}, Skills: []SkillView{}, FoundSkills: []FoundSkill{}, Dir: Dir(), Backups: BackupDir(), CopySkills: l.CopySkills, SharedSkills: l.SharedSkills, SharedDir: sharedSkillsDir(), AutoUpdateSkills: l.AutoUpdateSkills, SkillOwnWay: l.SkillOwnWay, FoundSkip: l.FoundSkip, MCPHub: l.MCPHub, SkillRouter: l.SkillRouter, SkillRouterName: l.routerName(), SkillRouterNamed: l.SkillRouterName != "", HubPath: gateway.HubMCPPath, HubNote: settings.Shared().RouterNote, HubName: gateway.HostName(), HubAllTools: settings.Shared().RouterAllTools, HubCode: !settings.Shared().RouterNoCode, MCPNoTrack: !settings.Shared().MCPTelemetry, HubFindsItself: hubFindsItself(), HubOnDemandOver: gateway.HubOnDemandOver, HubOnDemandQuery: gateway.HubOnDemandQuery, Partial: kind == readGlance}
 	if kind != readMCP {
 		v.Instructions = l.instructionsView(targets, asleep)
@@ -1147,6 +1167,9 @@ func readView(problems []Problem, kind readKind) (*View, error) {
 			ProjectInstructions: ProjectInstrFile(t.Agent.ID),
 			ProjectOff:          slices.Contains(projectOffAgents, t.Agent.ID), ProjectSkillOff: slices.Contains(projectSkillOffAgents, t.Agent.ID),
 			ProjectNoSSE: ProjectNoSSE(t.Agent.ID)}
+		if t.defaultSkills != "" {
+			av.DefaultSkills, av.SkillDir = t.defaultSkills, l.SkillDirs[t.Agent.ID]
+		}
 		if t.Skills != "" {
 			_, av.HowOwn = l.SkillHow[t.Agent.ID]
 			av.How, av.MustCopy = l.howOf(t.Agent.ID), t.Copy || t.Desktop != nil
@@ -1560,7 +1583,7 @@ func (r reach) hidden(id string, hidden []string) bool {
 
 func reachNow(l *Library) reach {
 	r := reach{mcp: map[string]*mcpFile{}, targets: map[string]*Target{}, shapes: map[string]*shape{}, away: map[string]bool{}, hub: l.MCPHub, hubReady: map[string]bool{}}
-	ts, asleep := targetsAsleep(false)
+	ts, asleep := l.targetsAsleep(false)
 	for _, t := range ts {
 		r.targets[t.Agent.ID] = t
 		if t.MCP != nil {

@@ -22,26 +22,41 @@ const openMore = async (page) => {
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/ada";
 
-function server(lang, posts) {
+function server(lang, posts, folders) {
   const st = { shared: false };
-  const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, how: "link" });
+  const agent = (id, name) => ({ id, name, icon: "", skills: `${HOME}/.${id}/skills`, defaultSkills: `${HOME}/.${id}/skills`, how: "link" });
   const readers = () => (st.shared ? ["codex", "pi"] : []);
   const lib = () => ({
     dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME, copySkills: false,
     sharedSkills: st.shared, sharedDir: `${HOME}/.agents/skills`,
-    agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("pi", "Pi")],
+    agents: folders ? [
+      { ...agent("dsh", "DeepSeek Harness"), icon: "deepseek-color", skills: folders.dir || folders.auto, defaultSkills: folders.auto, skillDir: folders.dir },
+      { ...agent("claude#test", "Claude Code · test"), icon: "claudecode-color", defaultSkills: HOME + "/.claude-test/skills" },
+      { ...agent("claude-desktop", "Claude Desktop"), defaultSkills: undefined },
+      { ...agent("pi", "Pi"), defaultSkills: "/other/skills", elsewhere: ["other"] },
+    ] : [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("pi", "Pi")],
     instructions: { agents: [] }, servers: [], foundServers: [], projects: [], foundSkills: [],
-    skills: [
+    skills: folders ? [] : [
       { name: "pdf", description: "Read PDFs", kind: "", agents: ["claude"], always: readers().length ? readers() : undefined },
       { name: "tdd", description: "Tests first", kind: "", agents: ["claude", "pi"], always: readers().length ? readers() : undefined },
     ],
   });
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
-    if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
+    // WebKit also routes the object URLs the Library makes for agent icons.
+    if (url.protocol === "blob:" || url.protocol === "data:") return route.continue();
+    if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:${!folders?.desktop}};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return route.fulfill({ json: { agents: [], profiles: [], settings: { lang, theme: "light" } } });
     if (url.pathname === "/api/library") return route.fulfill({ json: lib() });
+    if (url.pathname === "/api/library/skills/choose") return route.fulfill({ json: { dir: folders.choice } });
+    if (url.pathname === "/api/library/skills/dir") {
+      const b = req.postDataJSON();
+      posts.push(b);
+      if (b.dir === "relative") return route.fulfill({ status: 400, json: { error: "Choose an absolute path" } });
+      folders.dir = b.dir;
+      return route.fulfill({ json: { ...lib(), result: { changed: ["dsh"], problems: [] } } });
+    }
     if (url.pathname === "/api/library/skills/where") {
       const b = req.postDataJSON();
       posts.push(b);
@@ -122,7 +137,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const page = await ctx.newPage();
       page.setDefaultTimeout(5000);
       page.setDefaultNavigationTimeout(60000);
-      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("pageerror", (e) => errors.push(`${lang} at ${width}px: ${e.message}`));
       page.on("dialog", (d) => { errors.push("a browser dialog: " + d.message()); d.dismiss(); });
       await page.route("**/*", server(lang, posts));
       await page.goto("http://magpie.test/");
@@ -193,6 +208,78 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
     }
 
+    // A fork's skills aren't in the detected folder. The editor has to
+    // be reachable even before magpie has found or installed any skills.
+    for (const [lang, label] of Object.entries({ en: "Skill folders", zh: "技能目录", "zh-TW": "技能目錄", ja: "スキルフォルダ", de: "Skill-Ordner", ko: "Skill 폴더" })) {
+      await t.test(lang + " custom skills folder", async () => {
+        const desktop = lang === "zh" || lang === "de";
+        const ctx = await browser.newContext({ viewport: { width: lang === "en" ? 900 : 400, height: 760 } });
+        try {
+          await ctx.addInitScript(() => { localStorage.setItem("magpie.libTab", "skills"); });
+          const page = await ctx.newPage(), posts = [];
+          page.setDefaultTimeout(6000);
+          page.setDefaultNavigationTimeout(60000);
+          page.on("pageerror", (e) => errors.push(lang + " custom skills folder: " + e.message));
+          const auto = HOME + "/.dsh-next/skills", choice = "D:\\工作空间\\" + "long-folder-".repeat(7) + "\\skills";
+          await page.route("**/*", server(lang, posts, { desktop, auto, choice }));
+          await page.goto("http://magpie.test/");
+          await page.locator('button[data-view="library"]').click();
+          // The first visit opens Skill router. A returning reader may
+          // be in the library part instead, including with no skills.
+          if (lang === "en" || lang === "ja") await page.locator('.lib-skillparts .opt[data-seg="library"]').click();
+          const folders = page.locator("#view-library .lib-skilldirs");
+          await folders.waitFor();
+          assert.equal((await folders.getAttribute("aria-label")) || await folders.innerText(), label);
+          const list = page.locator("#modal .lib-dirlist"), ed = page.locator("#modal .lib-diredit");
+          const edit = async (current) => {
+            // The editor can disappear before the modal has handed the
+            // page back. Press the button only when it can take the click.
+            await page.waitForFunction(() => {
+              const b = document.querySelector("#view-library .lib-skilldirs");
+              if (!b || b.disabled || !document.querySelector("#modal").hidden) return false;
+              const r = b.getBoundingClientRect();
+              return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            });
+            await press(page, folders);
+            await list.waitFor();
+            assert.deepEqual(await list.locator(".lib-byagent-row").evaluateAll((rs) => rs.map((r) => r.dataset.agent)), ["dsh", "claude#test"]);
+            const row = list.locator('[data-agent="dsh"]');
+            assert.equal(await row.locator(".sub").getAttribute("title"), current);
+            assert.equal(await row.locator(".lib-tag").count(), current === auto ? 0 : 1);
+            assert(await list.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+            await row.locator("button").click();
+            await ed.waitFor();
+            assert.equal(await ed.locator(".lib-dirdefault").textContent(), auto);
+            assert(await ed.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+          };
+          await edit(auto);
+          const input = ed.locator("input"), save = ed.locator(".bar .primary");
+          assert(await save.isDisabled());
+          assert.equal(await input.getAttribute("placeholder"), auto);
+          await input.fill("relative");
+          await save.click();
+          await ed.locator(".editor-error", { hasText: "Choose an absolute path" }).waitFor();
+          assert.equal(await input.inputValue(), "relative");
+          const picker = ed.locator(".lib-pair button");
+          assert.equal(await picker.count(), desktop ? 1 : 0);
+          if (desktop) {
+            await picker.click();
+            await page.waitForFunction((d) => document.querySelector(".lib-diredit input")?.value === d, choice);
+          } else await input.fill(choice);
+          await save.click();
+          await ed.waitFor({ state: "hidden" });
+          await edit(choice);
+          assert.equal(await input.inputValue(), choice);
+          await ed.locator(".lib-dirreset").click();
+          assert.equal(await input.inputValue(), "");
+          assert.equal(posts.length, 2, "reset waits for Save");
+          await save.click();
+          await ed.waitFor({ state: "hidden" });
+          await edit(auto);
+          assert.deepEqual(posts, [{ agent: "dsh", dir: "relative" }, { agent: "dsh", dir: choice }, { agent: "dsh", reset: true }]);
+        } finally { await ctx.close(); }
+      });
+    }
     assert.deepEqual(errors, []);
   });
 }

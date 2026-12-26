@@ -73,6 +73,8 @@ const libraryUsage = `magpie library                     what the library gives 
                                      one whose update has new warnings waits, and says how to update it once you've read them)
   magpie library skill how link|copy [agent]   give skills as links to the library's or as copies: every agent's way, or one agent's
   magpie library skill how default <agent>     the agent goes the library's way again
+  magpie library skill dir [agent]             show the local skills folders and their defaults
+  magpie library skill dir <agent> <folder>|--default   use this folder for the agent's skills or follow detection again
   magpie library skill where agents|shared     skills go to the agents ticked, or also into ~/.agents/skills for every agent and tool that reads it
   magpie library skill auto-update on|off      fetch each skill from GitHub or git again by itself when it changes there (one changed here stays)
   magpie library skill skip-found <agent,…>|none   the agents whose own skills aren't listed or offered to take over (none: every agent's are)
@@ -361,6 +363,38 @@ func libraryCmd(args []string) error {
 				how = ""
 			}
 			res, err = library.SetSkillHow(agent, how)
+		case (len(rest) == 1 || len(rest) == 2) && rest[0] == "dir":
+			v, err := library.Glance(nil)
+			if err != nil {
+				return err
+			}
+			for _, a := range v.Agents {
+				if a.DefaultSkills == "" || len(rest) == 2 && a.ID != rest[1] {
+					continue
+				}
+				if a.SkillDir == "" {
+					fmt.Printf("%s  %s (automatic)\n", a.ID, a.DefaultSkills)
+				} else {
+					fmt.Printf("%s  %s (default %s)\n", a.ID, a.SkillDir, a.DefaultSkills)
+				}
+				if len(rest) == 2 {
+					return nil
+				}
+			}
+			if len(rest) == 2 {
+				return fmt.Errorf("%s has no configurable local skills folder", rest[1])
+			}
+			return nil
+		case len(rest) == 3 && rest[0] == "dir" && rest[2] != "":
+			dir := rest[2]
+			if dir == "--default" {
+				dir = ""
+			}
+			res, err = library.SetSkillDir(rest[1], dir)
+			if err == nil && len(res.Changed) == 0 && len(res.Problems) == 0 {
+				fmt.Println(green.Render("✓"), "skills folder saved for", rest[1])
+				return nil
+			}
 		case len(rest) == 2 && rest[0] == "where" && (rest[1] == library.SkillsInAgents || rest[1] == library.SkillsInShared):
 			res, err = library.SetSkillsWhere(rest[1])
 		case len(rest) == 2 && rest[0] == "auto-update" && (rest[1] == "on" || rest[1] == "off"):

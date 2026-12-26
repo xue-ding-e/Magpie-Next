@@ -21,6 +21,11 @@ With the Library's switch "Skill router" on, each agent's skills folder is given
 
 ## Runtime path
 
+The router entry and its stubs use the same
+[local skill folder](library.md#skill-folders-on-this-computer) as direct
+skills. Changing it regenerates the links and the paths inside the stubs
+for the new folder (`TestSkillDirRouterAndSharers`).
+
 1. The user turns the switch on. `change` saves library.json and runs the sync for every agent.
 2. For each agent with a skills folder, `syncSkills` asks `routedFor` which skills the router lists there and `slashFor` which of them get a stub. It takes out stubs no longer wanted, writes a link for every other ticked skill, and `placeRouter` writes the router's folder and entry, the stubs and Claude Code's Read rules.
 3. The agent starts with the router's skill (`magpie-skills`, or the user's name for it) in its skill list. When a task fits it, the agent loads it (Claude Code's Skill tool, or a read of its SKILL.md), reads the listed skill's SKILL.md at the path given, and follows it. A file the skill names is in the same folder.

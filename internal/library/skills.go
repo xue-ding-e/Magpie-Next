@@ -882,6 +882,10 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 	if res.unreached(t) {
 		return
 	}
+	if t.skillDirErr != nil {
+		res.fail(t.Agent.ID, "skills", t.skillDirErr)
+		return
+	}
 	if t.Skills == "" {
 		return
 	}

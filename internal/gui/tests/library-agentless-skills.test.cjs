@@ -29,7 +29,7 @@ const fixture = (st) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
   mcpHub: false, hubPath: "/mcp/magpie/hub/",
   // in gateway mode this computer's agents are there, and not shown
-  agents: st.gateway ? [{ id: "claude", name: "Claude Code", icon: "claudecode-color", skills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json`, instructions: `${HOME}/.claude/CLAUDE.md` }] : [],
+  agents: st.gateway ? [{ id: "claude", name: "Claude Code", icon: "claudecode-color", skills: `${HOME}/.claude/skills`, defaultSkills: `${HOME}/.claude/skills`, mcp: `${HOME}/.claude.json`, instructions: `${HOME}/.claude/CLAUDE.md` }] : [],
   instructions: {
     agents: st.gateway ? [{ agent: "claude", name: "Claude Code", on: false, file: `${HOME}/.claude/CLAUDE.md` }] : [],
     sets: [{ id: "default", name: "", on: true, text: "Be brief." }],
@@ -151,6 +151,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await v.locator(".lib-intro").first().textContent()).trim(), w("A magpie on another computer that adds this one as a provider, with Use its skills and prompts on, takes these skills and gives them to its agents."), where);
         assert.ok((await v.textContent()).includes("pdf"), `${where}: the skill isn't listed`);
         assert.equal(await v.locator(".lib-ag").count(), 0, `${where}: agent chips`);
+        assert.equal(await v.locator(".lib-skilldirs").count(), 0, `${where}: local skill folders`);
         let text = await v.textContent();
         for (const gone of [w("In your agents"), w("Project skills"), "Claude Code", "agent-own"]) assert.ok(!text.includes(gone), `${where}: ${gone} is shown`);
         assert.equal(await page.locator("select").count(), 0);
