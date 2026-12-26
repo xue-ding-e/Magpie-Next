@@ -6407,6 +6407,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// and the vendor's literal refusal use the underlying field.
 		wireLevel := sentEffort(from, attemptBody, c.p, c.model)
 		sent = metadata.reasoningMode(from, attemptBody, wireLevel)
+		if from == provider.Responses && sent == persistentMode && bodyEffort(from, attemptBody) == "disabled" {
+			// sentEffort uses the account catalog's name. A refusal from
+			// the Responses API quotes the literal level in the request.
+			wireLevel = "disabled"
+		}
 		if !takesEffort(c, sent) {
 			if j := effortMate(cands[i+1:], c, sent); j >= 0 {
 				// its plan doesn't take this level, which another account

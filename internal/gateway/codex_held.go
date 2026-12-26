@@ -229,7 +229,9 @@ func (s *Server) writeCodexHeld(w http.ResponseWriter, r *http.Request, h codexH
 	}
 	said := provider.APIError(h.body, http.StatusText(h.status)) + " (" + what + ": not asked again before " + heldClock(h.until, time.Now()) + ")"
 	if h.why == "overloaded" {
-		writeError(w, provider.Responses, h.status, said)
+		// Codex distinguishes an overload from a generic failure on
+		// retries, including the one-account relay's cached response.
+		writeErrorAs(w, provider.Responses, h.status, "overloaded_error", said, "server_is_overloaded", nil)
 	} else {
 		for k, vs := range h.codex {
 			w.Header()[k] = vs
