@@ -213,10 +213,11 @@ async function goTo(v) {
   return show(v);
 }
 // at a place on a page now shown: in sight when the click asked, and lit
-function landAt(n, go, v) {
+// unless it is a whole sheet (light false)
+function landAt(n, go, v, light = true) {
   if (!n) return;
   if (go) { n.scrollIntoView({ block: "center" }); arrived($("#view-" + v)); }
-  lightUp(n);
+  if (light) lightUp(n);
 }
 // a page's control drawn a moment after it is shown (a plugin page's tabs)
 async function drawn(sel) {
@@ -295,8 +296,14 @@ function places() {
       landAt($(sel(id)), go, v);
     } });
   };
-  tabs("library", LIB_TABS, (id) => `#view-library .lib-tabs .opt[data-seg="${id}"]`);
+  // only the Library's tabs it shows: one for no agent here, or hidden
+  // in its Sections, has nothing to open (ManTouMT, #9384)
+  const libShown = magpie.call("library", "tabs");
+  const libIds = Array.isArray(libShown) ? new Set(libShown.map(([id]) => id)) : null;
+  tabs("library", libIds ? LIB_TABS.filter(([id]) => libIds.has(id)) : LIB_TABS, (id) => `#view-library .lib-tabs .opt[data-seg="${id}"]`);
   tabs("usage", USE_TABS, (id) => `#usageTab .opt[data-seg="${id}"]`);
+  // the agents on other computers (remoteagents.js), not in the panel
+  if (mode !== "panel") tabs("agents", [["others", "Other computers"]], (id) => `#view-agents .ra-head .opt[data-seg="${id}"]`);
   if (pageOn("providers")) {
     for (const p of providers?.providers || []) {
       const name = p.name || p.id;
@@ -318,7 +325,9 @@ function places() {
           if (m === n) break;
           n = m;
         }
-        if (view === "providers") landAt(n, go, "providers");
+        // a field is lit; the editor opened for the provider's name is
+        // left as Providers opens it, never tinted green (enocxzlw on X)
+        if (view === "providers") landAt(n, go, "providers", !n?.matches(".editor"));
       };
       const of = (name + " " + p.id).toLowerCase();
       out.push({ page: "providers", key: "p:" + p.id, name, own: of, open: open(null) });
@@ -375,7 +384,7 @@ function elseFind(fq, dry) {
       const r = el("div", "row pref find-row");
       r.dataset.key = x.key;
       const who = el("div", "who");
-      who.append(el("div", "name", x.name));
+      who.append(el("div", x.key === v ? "name page-name" : "name", x.name));
       if (x.sub) who.append(el("div", "sub", x.sub));
       const go = el("button", "text", t("Open"));
       go.type = "button";

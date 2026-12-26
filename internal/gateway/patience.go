@@ -70,11 +70,13 @@ type busyTry struct {
 func busy(status int, body []byte) bool {
 	switch {
 	case busyStatus(status):
-		return failure(status, body) == failOther && !protectionRefused(status, body) &&
+		_, refused := policyRefusal(body)
+		return failure(status, body) == failOther && !protectionRefused(status, body) && !refused &&
+			!historyRefused(status, body) &&
 			!bodyHas(body, didNotStream) &&
 			!bodyHas(body, cutVoidWords) &&
 			!queued(body)
-	case status == 429:
+	case status == 429 || concurrentLimit(status, body):
 		return failure(status, body) == failRate && !moneySaid(body) && !walled(body)
 	case demandRefused(status, wordsOf(body)):
 		// the vendor too busy for anyone just now under another status,
@@ -136,8 +138,14 @@ func busyStatus(status int) bool {
 }
 
 // noteBusy adds c to the members to ask again, once, with when its vendor
-// said it may be asked, or its rest for an overload ends.
-func noteBusy(list []busyTry, c candidate, header http.Header) []busyTry {
+// said it may be asked, or its rest for an overload ends. One whose
+// provider or reply rules out another try isn't, nor
+// one whose status the user's retry rules leave out (#10287).
+func noteBusy(list []busyTry, c candidate, status int, header http.Header) []busyTry {
+	if c.retryInPlaceOff() || rulesOf(c.p).leftOut(status) {
+		// never asked again: its failure is the agent's (#1421)
+		return list
+	}
 	now := time.Now()
 	ready := now.Add(retryAfter(header, now))
 	if r, ok := restingOf(c); ok && overloadRested(r) && r.Until.After(ready) {
@@ -266,7 +274,7 @@ func pauseAlive(ctx context.Context, w http.ResponseWriter, kept *keptAlive, str
 	tick := time.NewTicker(min(watchEvery, max(d, time.Millisecond)))
 	defer tick.Stop()
 	for {
-		if hw != nil && time.Since(start) >= keepHeldAfter {
+		if hw != nil && time.Since(start) >= hw.heldAfter() {
 			hw.keepAlive()
 		}
 		select {

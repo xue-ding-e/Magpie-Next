@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 
@@ -104,33 +105,40 @@ func functionArguments(v any) argumentRules {
 	return rules
 }
 
-// walkArguments lets masking see an argument's string values rather than its
-// JSON syntax. A model span can consume an entire value without consuming the
-// surrounding quotes, escapes or delimiters. Non-JSON arguments retain the
-// existing text handling; a field merely named arguments is not special.
-// bare handles primitive JSON values through the caller's existing JSON rules,
-// including numeric literals the local dictionary masks or partly allows.
-func walkArguments(body []byte, rules argumentRules, fn func(path, key, s string) string, bare func(path, key, raw string) string) ([]byte, bool) {
-	return walk(body, func(path, key, s string) string {
-		fields, ok := rules[path]
-		if !ok || !json.Valid([]byte(s)) {
-			return fn(path, key, s)
+// argumentValue visits the values of a serialized function call. A model
+// span then cannot consume its enclosing quotes or delimiters. A field
+// merely called arguments outside a protocol call stays ordinary text.
+func (w *flagWalker) argumentValue(flags uint8, key, value string) string {
+	b := []byte(value)
+	if !json.Valid(b) {
+		return w.fn(flags, key, value)
+	}
+	// Declarations are needed only for inputs carrying a sealed field.
+	// Read them at most once across the model and masking passes.
+	if w.ri.arguments == nil && bytes.Contains(w.in, []byte("encrypted_content")) {
+		var request map[string]any
+		d := json.NewDecoder(bytes.NewReader(w.in))
+		d.UseNumber()
+		if d.Decode(&request) == nil {
+			w.ri.arguments = functionArguments(request)
 		}
-		var primitive func(child, name, raw string) string
-		if bare != nil {
-			primitive = func(child, name, raw string) string {
-				return bare(join(path, child), name, raw)
-			}
+	}
+	fields := w.ri.arguments[string(w.path)]
+	if len(fields) > 0 && w.pass != nil {
+		// Whether these fields are opaque depends on a declaration in a
+		// different item. Never cache them as clean in isolation.
+		w.pass.found = true
+	}
+	out, ok := walkWithBare(b, func(child, name, s string) string {
+		if child == name && fields[name] && opaqueToolArgument.MatchString(s) {
+			return s
 		}
-		out, ok := walkWithBare([]byte(s), func(child, name, value string) string {
-			if child == name && fields[name] && opaqueToolArgument.MatchString(value) {
-				return value
-			}
-			return fn(join(path, child), name, value)
-		}, primitive)
-		if !ok {
-			return fn(path, key, s)
-		}
-		return string(out)
+		return w.fn(flags, name, s)
+	}, func(_, name, raw string) string {
+		return w.fn(flags|flagBare, name, raw)
 	})
+	if !ok {
+		return w.fn(flags, key, value)
+	}
+	return string(out)
 }

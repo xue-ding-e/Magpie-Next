@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,21 +42,22 @@ import (
 // inherited. They count where they were first written. dsh has no command
 // that picks up a session by its id.
 
-// DshDir is dsh's folder: $DSH_HOME, else $DSH_NEXT_HOME, else ~/.dsh-next
-// when DSH Next has made one, else ~/.dsh.
+// DshDir is dsh's folder: $DSH_HOME, else $DSH_NEXT_HOME,
+// then the custom data directory chosen in
+// DSH NEXT (<appData>/DSH NEXT/home/desktop-next-location.json) or DSH Desktop
+// (<appData>/DSH Desktop/data-directory/state.json), else $DSH_DESKTOP_NEXT_HOME,
+// then ~/.dsh-next if present, else ~/.dsh (#10954).
 func DshDir() string {
 	home, _ := os.UserHomeDir()
-	return DshDirIn(home, appdir.Getenv)
+	return DshDirIn(runtime.GOOS, home, PIDesktopAppData(runtime.GOOS, home), appdir.Getenv)
 }
 
-// DshDirIn is DshDir for home and getenv, so the agent row, the library's
-// targets and session discovery all resolve DSH Next's home as DSH Next
-// does. DSH_HOME comes first (DSH Next sets it for its children, and a
-// terminal can point magpie at any dsh home); then DSH_NEXT_HOME, the
-// custom data folder DSH Next itself reads; then ~/.dsh-next when DSH Next
-// has run here (it copies an older ~/.dsh there on its first run and keeps
-// the source, so the two can coexist); else the upstream ~/.dsh.
-func DshDirIn(home string, getenv func(string) string) string {
+// DshDirIn resolves dsh's data directory for goos, home, Electron's appData
+// folder, and getenv. Matches DSH NEXT's dsh-desktop-next/src/data-directory.ts
+// (desktop-next-location.json, then DSH_DESKTOP_NEXT_HOME) and DSH Desktop's
+// dsh-plugin-desktop/src/desktop-data-directory.ts (data-directory/state.json),
+// while honoring an explicit DSH_HOME or DSH_NEXT_HOME first (#10954).
+func DshDirIn(goos, home, appData string, getenv func(string) string) string {
 	if getenv == nil {
 		getenv = appdir.Getenv
 	}
@@ -63,6 +65,36 @@ func DshDirIn(home string, getenv func(string) string) string {
 		return expandHomeFor(home, d)
 	}
 	if d := strings.TrimSpace(getenv("DSH_NEXT_HOME")); d != "" {
+		return expandHomeFor(home, d)
+	}
+	if appData != "" {
+		// DSH NEXT: <appData>/DSH NEXT/home/desktop-next-location.json -> {"home": "<abs>"}
+		if b, err := os.ReadFile(filepath.Join(appData, "DSH NEXT", "home", "desktop-next-location.json")); err == nil {
+			var loc struct {
+				Home string `json:"home"`
+			}
+			if json.Unmarshal(b, &loc) == nil && piDesktopAbs(goos, loc.Home) {
+				if goos == runtime.GOOS {
+					return filepath.Clean(loc.Home)
+				}
+				return loc.Home
+			}
+		}
+		// DSH Desktop (stable): <appData>/DSH Desktop/data-directory/state.json -> {"version":1,"activeHome":"<abs>"}
+		if b, err := os.ReadFile(filepath.Join(appData, "DSH Desktop", "data-directory", "state.json")); err == nil {
+			var st struct {
+				Version    int    `json:"version"`
+				ActiveHome string `json:"activeHome"`
+			}
+			if json.Unmarshal(b, &st) == nil && st.Version == 1 && piDesktopAbs(goos, st.ActiveHome) {
+				if goos == runtime.GOOS {
+					return filepath.Clean(st.ActiveHome)
+				}
+				return st.ActiveHome
+			}
+		}
+	}
+	if d := strings.TrimSpace(getenv("DSH_DESKTOP_NEXT_HOME")); d != "" {
 		return expandHomeFor(home, d)
 	}
 	if home != "" {
@@ -80,7 +112,7 @@ func expandHomeFor(home, p string) string {
 	if p == "~" && home != "" {
 		return home
 	}
-	if home != "" && (strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) {
+	if (strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) && home != "" {
 		return filepath.Join(home, p[2:])
 	}
 	return p

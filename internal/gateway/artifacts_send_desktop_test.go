@@ -13,6 +13,7 @@ import (
 	"github.com/yetone/magpie/internal/artifact"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/sessions"
+	"github.com/yetone/magpie/internal/testenv"
 )
 
 // czrStderr is what Claude Desktop's claude.exe wrote when Send to Claude
@@ -50,12 +51,32 @@ func TestSendLookPassesOverClaudeDesktop(t *testing.T) {
 	}
 }
 
+// A Pi that Pi's own install script kept in its folder, on no PATH, is one
+// a comment can be sent to, as it is one the Agents page lists (huoxin on X).
+func TestSendLookFindsPiInstallers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	proc.Forget()
+	t.Cleanup(proc.Forget)
+	if got := sendLook("pi"); got != "" {
+		t.Fatalf("with no pi: %q", got)
+	}
+	bin := testenv.LayPi(t, filepath.Join(home, ".pi", "agent"), "1.11.0", "#!/bin/sh\n")
+	proc.Forget()
+	if got := sendLook("pi"); got != bin {
+		t.Errorf("sendLook(pi) = %q, want %q", got, bin)
+	}
+}
+
 // What is started is the path sendLook found, never a bare name, which
 // Windows looks for in the run's folder first: for a page Claude Desktop
 // published, that is the app's install folder, with its claude.exe.
 func TestSendRunTakesAPathOnly(t *testing.T) {
 	dir := t.TempDir()
-	_, _, err := sendRun(context.Background(), dir, "", "claude", "-p")
+	_, _, err := sendRun(context.Background(), dir, "", nil, "claude", "-p")
 	if err == nil || !strings.Contains(err.Error(), "isn't a path") {
 		t.Errorf("sendRun(claude) = %v, want it refused as no path", err)
 	}
@@ -73,9 +94,9 @@ func TestRunErrorReadable(t *testing.T) {
 		errb, out string
 		want      string
 	}{
-		{"Chromium's log alone", quit, czrStderr, "", quitEarly},
-		{"Chromium's log, exit 0", nil, czrStderr + czrStderr, "", quitEarly},
-		{"nothing at all", quit, "", "", quitEarly},
+		{"Chromium's log alone", quit, czrStderr, "", artifact.QuitEarly},
+		{"Chromium's log, exit 0", nil, czrStderr + czrStderr, "", artifact.QuitEarly},
+		{"nothing at all", quit, "", "", artifact.QuitEarly},
 		{"the agent's own reason", quit, "Invalid API key · Please run /login\n" + czrStderr, "", "Invalid API key · Please run /login"},
 		{"the reason on stdout", quit, czrStderr, "Error: session not found\n", "Error: session not found"},
 		{"not started", exec.ErrNotFound, "", "", exec.ErrNotFound.Error()},
@@ -117,7 +138,7 @@ func TestSendNotInClaudeDesktopsFolder(t *testing.T) {
 	sendLook = func(string) string { return filepath.Join(root, "bin", "claude.exe") }
 	sendSessions = func() []sessions.Session { return nil }
 	var gotDir string
-	sendRun = func(_ context.Context, d, _, _ string, _ ...string) ([]byte, []byte, error) {
+	sendRun = func(_ context.Context, d, _ string, _ []string, _ string, _ ...string) ([]byte, []byte, error) {
 		gotDir = d
 		return []byte(`{"type":"result","result":"Done.","is_error":false}`), nil, nil
 	}
@@ -158,7 +179,7 @@ func TestSendRunLeavesHostAuth(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_HOST_AUTH_ENV_VAR", "ANTHROPIC_AUTH_TOKEN")
 	t.Setenv("MAGPIE_SEND_KEPT", "yes")
 	proc.LeaveHostAuth()
-	out, errb, err := sendRun(context.Background(), dir, "", claude, "-p")
+	out, errb, err := sendRun(context.Background(), dir, "", nil, claude, "-p")
 	if err != nil {
 		t.Fatalf("sendRun: %v %s", err, errb)
 	}

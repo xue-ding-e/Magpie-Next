@@ -90,6 +90,10 @@ type spendPlan struct {
 	// PlanQuotas): each of its calls is that card's, whatever key name
 	// it was logged under
 	sole map[string]bool
+	// owns is each provider's own model ids, read once (#8661)
+	owns   map[string]func(string) string
+	keys   acctKeys   // see's account key, made once an account
+	counts callCounts // see's CountsCall, once a window and model
 }
 
 // spendCandidate is whether w of card q is one whose spend is tried: no
@@ -280,11 +284,7 @@ func (p *spendPlan) see(qs []provider.SubscriptionQuota, r Record, priceOf func(
 		return
 	}
 	r.Provider = renamed.Own(r.Provider, r.Time)
-	who := r.Account()
-	if who == "" {
-		who = r.ProviderKeyName
-	}
-	acct := r.Provider + "\x00" + strings.ToLower(who)
+	acct := p.keys.of(r.Provider, callerOf(&r).who)
 	if to, ok := same[acct]; ok {
 		acct = to
 	}
@@ -296,8 +296,7 @@ func (p *spendPlan) see(qs []provider.SubscriptionQuota, r Record, priceOf func(
 		if !r.Time.After(s.pts[0].At) || r.Time.After(s.pts[len(s.pts)-1].At) {
 			continue
 		}
-		ws := qs[s.q].Windows
-		if !ws[s.w].CountsIn(ws, r.Model) {
+		if !p.counts.of(qs, s.q, s.w, r.Provider, r.Model, p.ownOf(r.Provider)) {
 			continue
 		}
 		c := spendCall{at: r.Time, tokens: int64(r.Input + r.Output)}
@@ -306,6 +305,21 @@ func (p *spendPlan) see(qs []provider.SubscriptionQuota, r Record, priceOf func(
 		}
 		s.calls = append(s.calls, c)
 	}
+}
+
+// ownOf is the provider pid's own id of a model its calls are logged
+// by: a window names the vendor's id, a call the one the user lists it
+// by (#8661).
+func (p *spendPlan) ownOf(pid string) func(string) string {
+	if p.owns == nil {
+		p.owns = map[string]func(string) string{}
+	}
+	own := p.owns[pid]
+	if own == nil {
+		own = provider.OwnModelIDs(pid)
+		p.owns[pid] = own
+	}
+	return own
 }
 
 // apply is qs with each tried window's Spend, or why there is none; first

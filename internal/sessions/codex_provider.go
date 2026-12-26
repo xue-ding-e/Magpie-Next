@@ -163,8 +163,9 @@ func codexStateDBs(home string) []string {
 }
 
 // codexProviders fills in each Codex session's provider, and the one its
-// Codex uses now: read from the file once, then kept in the cache.
-func codexProviders(out []Managed, groups map[string][]file) {
+// Codex uses now: read from the file once, then kept in the cache. files
+// gives a session's files by its key.
+func codexProviders(out []Managed, files func(key string) []file) {
 	homes := map[string]string{}
 	paged := map[string]map[string]string{}
 	filled := false
@@ -173,7 +174,7 @@ func codexProviders(out []Managed, groups map[string][]file) {
 		if m.Agent != "codex" || m.ReadOnly {
 			continue
 		}
-		fs := groups["codex:"+m.ID]
+		fs := files("codex:" + m.ID)
 		var main *file
 		for j := range fs {
 			if fs[j].main && (main == nil || fs[j].path == m.Path) {
@@ -314,9 +315,9 @@ func MoveCodexProvider(id, to string) (CodexMove, error) {
 	}
 	refresh(mine, all)
 	var fs []file
-	price, titles := pricer(), codexTitleOf()
+	price, titles, orca := pricer(), codexTitleOf(), orcaTitleOf()
 	for _, g := range groups {
-		if one, _ := assembleListed(g, price, titles); one.ID == id && !one.ReadOnly {
+		if one, _ := assembleListed(g, price, titles, orca); one.ID == id && !one.ReadOnly {
 			fs = g
 			break
 		}
@@ -580,6 +581,34 @@ func codexThreadsOn(home, p string) []string {
 		db.Close()
 	}
 	return out
+}
+
+// CodexThreadOn says whether a Codex folder's state databases keep a
+// thread on the provider p. ok is false when one can't be opened or read
+// (no threads table yet included): whether one is there is unknown then.
+// A folder with no state database has none.
+func CodexThreadOn(home, p string) (on, ok bool) {
+	ok = true
+	for _, path := range codexStateDBs(home) {
+		u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
+		if len(u.Path) >= 2 && u.Path[1] == ':' {
+			u.Path = "/" + u.Path
+		}
+		db, err := sql.Open("sqlite", u.String())
+		if err != nil {
+			ok = false
+			continue
+		}
+		var n int
+		switch err := db.QueryRow(`SELECT 1 FROM threads WHERE model_provider = ? LIMIT 1`, p).Scan(&n); {
+		case err == nil:
+			on = true
+		case !errors.Is(err, sql.ErrNoRows):
+			ok = false
+		}
+		db.Close()
+	}
+	return on, ok
 }
 
 // CodexThreadsBy are the threads a Codex folder's state databases keep
@@ -1432,10 +1461,16 @@ func retagRows(db *sql.DB, ids []string, from, to string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	stmt, err := tx.Prepare(`UPDATE threads SET model_provider = ? WHERE id = ? AND model_provider = ? AND history_mode = 'paginated'`)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
 	var done []string
 	for _, id := range ids {
-		res, err := tx.Exec(`UPDATE threads SET model_provider = ? WHERE id = ? AND model_provider = ? AND history_mode = 'paginated'`, to, id, from)
+		res, err := stmt.Exec(to, id, from)
 		if err != nil {
+			stmt.Close()
 			tx.Rollback()
 			return nil, err
 		}
@@ -1443,6 +1478,7 @@ func retagRows(db *sql.DB, ids []string, from, to string) ([]string, error) {
 			done = append(done, id)
 		}
 	}
+	stmt.Close()
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -1551,18 +1587,25 @@ func RetagLoadedCodexThreadsBut(home, from, to string, keep func(id string) bool
 			if err != nil {
 				fail(err)
 			} else {
-				for _, id := range ids {
-					res, err := tx.Exec(`UPDATE threads SET model_provider = ? WHERE id = ? AND model_provider = ?`, to, id, from)
-					if err != nil {
+				stmt, perr := tx.Prepare(`UPDATE threads SET model_provider = ? WHERE id = ? AND model_provider = ?`)
+				if perr != nil {
+					fail(perr)
+					_ = tx.Rollback()
+				} else {
+					for _, id := range ids {
+						res, err := stmt.Exec(to, id, from)
+						if err != nil {
+							fail(err)
+							break
+						}
+						if c, _ := res.RowsAffected(); c > 0 {
+							moved = append(moved, id)
+						}
+					}
+					stmt.Close()
+					if err := tx.Commit(); err != nil {
 						fail(err)
-						break
 					}
-					if c, _ := res.RowsAffected(); c > 0 {
-						moved = append(moved, id)
-					}
-				}
-				if err := tx.Commit(); err != nil {
-					fail(err)
 				}
 			}
 		}

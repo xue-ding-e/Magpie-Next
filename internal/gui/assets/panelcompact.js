@@ -89,11 +89,12 @@ function compactRow(w, q) {
     const fill = track.appendChild(el("i"));
     fill.style.width = quotaFill(w) + "%";
     elapsedMark(track, w);
-    const reset = at && !idle(w, q) ? (at <= Date.now() ? t("Reset time passed") : resetClock(at) + " · " + untilText(at)) : "";
+    markerMark(track, w);
+    const reset = at && !idle(w, q) ? (at <= Date.now() ? t("Reset time passed") : resetClock(at) + " · " + untilText(at)) : at ? "" : noResetText(w);
     cells.push(track, el("b", "pc-pct", quotaFill(w) + "%"), el("span", "pc-reset", reset));
   }
   const tip = winName(w) + " · " + quotaText(w)
-    + (w.resetsAt ? "\n" + resetTip(new Date(w.resetsAt)) + (new Date(w.resetsAt) > Date.now() ? " · " + untilText(new Date(w.resetsAt)) : "") : "")
+    + (w.resetsAt ? "\n" + resetTip(new Date(w.resetsAt)) + (new Date(w.resetsAt) > Date.now() ? " · " + untilText(new Date(w.resetsAt)) : "") : noResetText(w) && "\n" + noResetText(w))
     + (elapsedTip(w) && "\n" + elapsedTip(w))
     + (w.members ? "\n\n" + poolTip(w) : "");
   for (const c of cells) c.title = tip;
@@ -128,6 +129,11 @@ function compactCard(q, first) {
     card.append(e);
     // a plan's web sign-in: the words are its button (quotafix.js)
     quotaFixAt(q, e);
+    return card;
+  }
+  // nothing told, or only windows left out (besideShown, page.js)
+  if (quotaSilent(q)) {
+    card.append(el("span", "pq-sub pc-wide", t("No allowance reported")));
     return card;
   }
   if (q.asOf) card.classList.add("stale");

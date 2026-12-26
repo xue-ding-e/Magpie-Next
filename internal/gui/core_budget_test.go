@@ -18,8 +18,8 @@ import (
 // history. Comments aren't counted, so they are never what pays for a
 // change (#5918).
 const (
-	appScriptBudget  = 1_053_343         // app.js alone
-	coreScriptBudget = 1_248_206 + 6_400 // includes Next's shared resize handle and lazy editor loaders
+	appScriptBudget  = 997_831           // app.js alone
+	coreScriptBudget = 1_192_421 + 6_400 // Next editor loaders and shared resize handle
 )
 
 // codeBytes is how many bytes of b are code: its blank lines, its lines

@@ -89,8 +89,12 @@ func gitRepoIn(t *testing.T, format string, files map[string]string) (string, fu
 	old := gitPath
 	gitPath = func() string { return git }
 	t.Cleanup(func() { gitPath = old })
+	// NOSYSTEM isn't enough for "no credential helper": Apple's git reads
+	// osxkeychain from a file of its own too, and an empty one drops it
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	write(t, cfg, "[credential]\n\thelper =\n")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	root := t.TempDir()
 	bare, work := filepath.Join(root, "skills.git"), filepath.Join(root, "work")
 	run := func(dir string, args ...string) {
@@ -253,7 +257,7 @@ func TestInstallFromSHA256GitRepo(t *testing.T) {
 			t.Fatalf("gitRemoteHead pinned to %s: %q %v", ref, head, err)
 		}
 	}
-	dir, err := fetchGit(context.Background(), Source{Kind: "git", Repo: addr, Ref: installedAt})
+	dir, err := fetchGit(context.Background(), Source{Kind: "git", Repo: addr, Ref: installedAt}, gitKeep{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,4 +351,54 @@ func TestGitErrorsSaid(t *testing.T) {
 			t.Errorf("%q said as %q", msg, err)
 		}
 	}
+}
+
+// A Windows user's autocrlf setting must not rewrite the scripts in a
+// downloaded skill (#8490) Follow the public install and update paths,
+// including the copy an agent reads, rather than testing git's arguments
+// Based on ggbdpq's regression in the issue
+func TestGitInstallKeepsBytesWithAutocrlf(t *testing.T) {
+	home := sandbox(t)
+	addr, commit := gitRepo(t, map[string]string{
+		"skills/run/SKILL.md": "---\nname: run\ndescription: Runs\n---\n",
+		"skills/run/run.sh":   "#!/bin/sh\necho hi\n",
+		"skills/run/run.py":   "#!/usr/bin/env python3\nprint(1)\n",
+		"skills/run/run.cmd":  "@echo off\r\necho hi\r\n",
+		"skills/run/raw.bin":  "\x00\xff\n\r\n",
+	})
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	write(t, cfg, "[core]\n\tautocrlf = true\n\tfilemode = false\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	if _, err := InstallSkills(addr, []string{"skills/run"}, []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(shell string) {
+		t.Helper()
+		for _, dir := range []string{skillDir("run"), filepath.Join(home, ".claude", "skills", "run")} {
+			for name, want := range map[string]string{
+				"run.sh":  shell,
+				"run.py":  "#!/usr/bin/env python3\nprint(1)\n",
+				"run.cmd": "@echo off\r\necho hi\r\n",
+				"raw.bin": "\x00\xff\n\r\n",
+			} {
+				b, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(b) != want {
+					t.Errorf("%s/%s: got %q, want the repository's bytes %q", dir, name, b, want)
+				}
+			}
+		}
+	}
+	check("#!/bin/sh\necho hi\n")
+	// Commit independently of the user's checkout conversion: the fixture
+	// changes the repository's LF blob, then an update must retain it too
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	commit(map[string]string{"skills/run/run.sh": "#!/bin/sh\necho updated\n"})
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	if _, err := UpdateSkill("run", false); err != nil {
+		t.Fatal(err)
+	}
+	check("#!/bin/sh\necho updated\n")
 }

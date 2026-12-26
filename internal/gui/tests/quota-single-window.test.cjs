@@ -49,6 +49,7 @@ for (const [engineName, engine] of [["webkit", webkit], ["chromium", chromium]])
           page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
           page.on("request", q => { if (q.method() !== "GET" && new URL(q.url()).pathname !== "/api/update/using") writes.push(q.method()); });
           page.setDefaultTimeout(5000);
+          page.setDefaultNavigationTimeout(60000);
           const quotas = [...wb, trae.after].map(q => ({ ...q, windows: multiple
             ? [q.windows[0], { ...q.windows[0], name: "5 hours" }] : q.windows }));
           try {

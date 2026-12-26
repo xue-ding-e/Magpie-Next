@@ -129,15 +129,8 @@ func moveProviderRefs(s *settings.Settings, from, to string) bool {
 			*p, changed = out, true
 		}
 	}
-	// the models picked for a job: a model's id, a group's never moves
-	for _, p := range []*string{
-		&s.Vision, &s.Translate, &s.ImageGen, &s.VideoGen, &s.SpeechToText, &s.TextToSpeech, &s.RedactRouteTo,
-		&s.CodexTitles, &s.CodexDescriptions, &s.CodexPredictions, &s.CodexSuggestions,
-		&s.CodexAutoReview, &s.CodexSubagentModel, &s.CodexCompactModel,
-		&s.AgySubagentModel, &s.DesktopSubagentModel, &s.DshCompactModel,
-		&s.GroupDraft,
-	} {
-		one(p, ref(false))
+	if mapJobModels(s, ref(false)) {
+		changed = true
 	}
 	// a searcher is a provider alone too
 	one(&s.Searcher, ref(true))
@@ -166,6 +159,11 @@ func moveProviderRefs(s *settings.Settings, from, to string) bool {
 		if n := exact(v); n != v {
 			s.UsageBound[k], changed = n, true
 		}
+	}
+	// whether the installed skills' descriptions may go to it: the
+	// provider the user answered about, by its new id
+	if moveKeys(s.TranslateSkills, exact) {
+		changed = true
 	}
 	// a relay's check-in: on by its id, and its own time of day by
 	// "relay:<id>", with the zone it was set in
@@ -200,6 +198,18 @@ func moveProviderRefs(s *settings.Settings, from, to string) bool {
 	}
 	for i := range s.ProviderGroups {
 		g := &s.ProviderGroups[i]
+		// taken out of a group's rule by hand, under its new id too
+		for k := 0; k < len(g.Out); k++ {
+			if x := exact(g.Out[k]); x != g.Out[k] {
+				if slices.Contains(g.Out, x) {
+					g.Out = slices.Delete(g.Out, k, k+1)
+					k--
+				} else {
+					g.Out[k] = x
+				}
+				changed = true
+			}
+		}
 		for k := 0; k < len(g.Members); k++ {
 			if exact(g.Members[k]) == g.Members[k] || g.Members[k] == to {
 				continue
@@ -211,6 +221,24 @@ func moveProviderRefs(s *settings.Settings, from, to string) bool {
 				g.Members[k], grouped = to, true
 			}
 			changed = true
+		}
+	}
+	return changed
+}
+
+// mapJobModels maps the model picked for each job (a model's id; a
+// group's never moves), for a provider's rename and a model's new id alike.
+func mapJobModels(s *settings.Settings, move func(string) string) bool {
+	changed := false
+	for _, p := range []*string{
+		&s.Vision, &s.Translate, &s.ImageGen, &s.VideoGen, &s.SpeechToText, &s.TextToSpeech, &s.RedactRouteTo,
+		&s.CodexTitles, &s.CodexDescriptions, &s.CodexPredictions, &s.CodexSuggestions,
+		&s.CodexAutoReview, &s.CodexImages, &s.CodexSubagentModel, &s.CodexCompactModel,
+		&s.AgySubagentModel, &s.DesktopSubagentModel, &s.DshCompactModel,
+		&s.GroupDraft,
+	} {
+		if n := move(*p); n != *p {
+			*p, changed = n, true
 		}
 	}
 	return changed

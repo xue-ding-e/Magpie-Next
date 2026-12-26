@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // NoModels is the model list of a key held to no model at all, one for
@@ -171,14 +173,85 @@ func ModelAllowed(patterns []string, id string) bool {
 			}
 			continue
 		}
-		if strings.EqualFold(p, id) {
-			return true
+		if strings.IndexByte(p, '*') >= 0 {
+			if isASCII(p) && isASCII(id) {
+				if asciiStarMatchFold(p, id) {
+					return true
+				}
+				continue
+			}
+			if strings.EqualFold(p, id) || globRe(p).MatchString(id) {
+				return true
+			}
+			continue
 		}
-		if strings.Contains(p, "*") && globRe(p).MatchString(id) {
+		if strings.EqualFold(p, id) {
 			return true
 		}
 	}
 	return false
+}
+
+// Counts says a limit of the models patterns name counts the model n are the
+// ids of: any pattern may match one of its ids, and one that is an id typed
+// in full may be another way to write it that nobody lists.
+func Counts(patterns []string, n provider.CountedNames) bool {
+	if slices.ContainsFunc(n.IDs, func(id string) bool { return ModelAllowed(patterns, id) }) {
+		return true
+	}
+	return slices.ContainsFunc(patterns, func(p string) bool {
+		return !IsPattern(p) && !strings.Contains(p, "*") &&
+			slices.ContainsFunc(n.Spelled, func(id string) bool { return strings.EqualFold(p, id) })
+	})
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiFoldEq(a, b byte) bool {
+	if a == b {
+		return true
+	}
+	if a >= 'A' && a <= 'Z' {
+		a += 'a' - 'A'
+	}
+	if b >= 'A' && b <= 'Z' {
+		b += 'a' - 'A'
+	}
+	return a == b
+}
+
+// asciiStarMatchFold matches an ASCII glob pattern ("*" matches any run of
+// bytes including '\n', matching compileGlob's "(?is)^...$") case-insensitively.
+func asciiStarMatchFold(pat, s string) bool {
+	pi, si := 0, 0
+	star, match := -1, 0
+	for si < len(s) {
+		if pi < len(pat) && pat[pi] == '*' {
+			star = pi
+			match = si
+			pi++
+		} else if pi < len(pat) && asciiFoldEq(pat[pi], s[si]) {
+			pi++
+			si++
+		} else if star >= 0 {
+			match++
+			si = match
+			pi = star + 1
+		} else {
+			return false
+		}
+	}
+	for pi < len(pat) && pat[pi] == '*' {
+		pi++
+	}
+	return pi == len(pat)
 }
 
 // globs keeps each pattern's expression compiled, as a model list asks
@@ -272,6 +345,40 @@ func patternMatches(p, id string) bool {
 		return re.MatchString(model)
 	}
 	return false
+}
+
+// nameable is the models key k may give a name of its own: those a
+// request by it may use, with its account groups in their place, as a
+// request reads them. None listed is every model.
+func nameable(k Key) ([]string, error) {
+	accounts, err := expandGroups(k.Accounts, loadGroups)
+	if err != nil {
+		return nil, err
+	}
+	return HeldModels(k.Models, accounts), nil
+}
+
+// MayName says which models key id may give a name of its own, as
+// aliases-key checks a name's model: the Model names editor's picker
+// offers those alone (hanzai on Discord). A key not found, or one whose
+// account groups can't be read, may name none.
+func MayName(id string) func(model string) bool {
+	none := func(string) bool { return false }
+	mu.Lock()
+	keys, err := load()
+	mu.Unlock()
+	if err != nil {
+		return none
+	}
+	i := slices.IndexFunc(keys, func(k Key) bool { return k.ID == id })
+	if i < 0 {
+		return none
+	}
+	held, err := nameable(keys[i])
+	if err != nil {
+		return none
+	}
+	return func(model string) bool { return ModelAllowed(held, model) }
 }
 
 // MaxAliases is the most model names a key may give.

@@ -18,7 +18,7 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = process.env.MAGPIE_COAST_ASSETS || path.resolve(__dirname, "../assets");
-const AGENTS = Array.from({ length: 14 }, (_, i) => ({
+const AGENTS = Array.from({ length: 20 }, (_, i) => ({
   id: "a" + i, name: "Agent " + i, path: "/t/a" + i + ".json", icon: "generic", wired: true,
   fields: [{ key: "model", label: "model", value: "m", options: [{ value: "m", label: "M", ref: "a/m" }] }],
 }));
@@ -85,7 +85,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await p.route("**/*", server(lang));
         const view = p.locator("#view-agents");
         await p.goto("http://magpie.test/?view=agents");
-        await p.locator("#view-agents .ag-lead").first().waitFor();
+        await p.locator("#view-agents .row.agent").first().waitFor();
         await rested(p, view);
         const over = await view.evaluate((v) => v.scrollHeight - v.clientHeight);
         assert(over > 600, `the page must be tall enough to coast: ${over}`);
@@ -120,18 +120,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // of the window, as the reader's pointer is
         const [x, y] = await p.evaluate(([x, y]) => {
           const row = document.elementFromPoint(x, y)?.closest(".row.agent");
-          window.__clickedAgent = row?.dataset.id;
+          window.__clicked = row?.dataset.id;
           const b = row?.getBoundingClientRect();
           return b ? [b.left + 3, b.top + b.height / 2] : [0, 0];
         }, [r.x + r.width / 2, r.y + r.height / 2]);
         assert(x > 0, "an agent's row is in the middle of the window");
-        // Opening the row can replace its DOM node. Measure that agent again
-        // after the redraw, when its place is what the reader sees.
-        const rowTop = () => p.evaluate(() => {
-          const row = document.querySelector(`#agents .row.agent[data-id="${CSS.escape(window.__clickedAgent)}"]`);
-          if (!row) throw new Error("The clicked agent row disappeared: " + window.__clickedAgent);
-          return row.getBoundingClientRect().top;
-        });
+        // found by its agent: the click opens its Details, which draws the
+        // list again
+        const rowTop = () => p.evaluate(() => document.querySelector(`.row.agent[data-id="${window.__clicked}"]`).getBoundingClientRect().top);
         await p.mouse.click(x, y);
         const at = await rowTop();
         await going;

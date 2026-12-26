@@ -3,8 +3,11 @@ package redact
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // restartRedact is magpie started again on the files under dir: nothing
@@ -129,21 +132,131 @@ func TestSentMaskingOutlivesARestart(t *testing.T) {
 // A file cut short or not one of ours is not read: what it held is
 // unknown, and the texts are masked as with nothing remembered.
 func TestSentFileCutShortIsNotRead(t *testing.T) {
-	m := map[[32]byte][]span{{1}: {{start: 3, end: 9, kind: "SECRET", by: ByRule}}, {2}: nil}
+	m := map[sentKey][]span{{1}: {{start: 3, end: 9, kind: "SECRET", by: ByRule}}, {2}: nil}
 	b := encodeSent(m)
-	got, err := decodeSent(b)
-	if err != nil || len(got) != 2 || len(got[[32]byte{1}]) != 1 || got[[32]byte{1}][0].kind != "SECRET" {
+	got, err := decodeSpans(b)
+	if err != nil || len(got) != 2 || len(got[sentKey{1}]) != 1 || got[sentKey{1}][0].kind != "SECRET" {
 		t.Fatalf("whole: %v %v", got, err)
 	}
 	for n := len(sentMagic); n < len(b); n++ {
-		if got, err := decodeSent(b[:n]); err == nil {
+		if got, err := decodeSpans(b[:n]); err == nil {
 			t.Fatalf("cut at %d of %d read as %v", n, len(b), got)
 		}
 	}
-	if _, err := decodeSent(append(b, 0)); err == nil {
+	if _, err := decodeSpans(append(b, 0)); err == nil {
 		t.Error("a file with more after it was read")
 	}
-	if _, err := decodeSent([]byte("{}")); err == nil {
+	if _, err := decodeSpans([]byte("{}")); err == nil {
 		t.Error("another file was read")
+	}
+}
+
+// A change of where what was sent is kept stops the save waiting for the
+// old place, and writes nothing there after. Left armed, the timer an
+// earlier test's gateway set fired inside a later test and wrote
+// redact-sent into a folder that test's cleanup was removing (#9474,
+// #9506; the stack named sentChanged.func1 -> FlushSent). What was
+// waiting goes with the next write, to the new place.
+func TestSentPathChangeStopsTheOldSave(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	mu.Lock()
+	oldKey, oldPath := keyOf, keyPath
+	mu.Unlock()
+	t.Cleanup(func() {
+		FlushSent()
+		SetSentPath("")
+		Forget()
+		mu.Lock()
+		keyOf, keyPath = oldKey, oldPath
+		mu.Unlock()
+	})
+	restartRedact(t, a)
+	MaskJSON([]byte(`{"messages":[{"role":"user","content":"DB_PASSWORD=Wm6cacheCc29qy"}]}`), Options{Secrets: true, Personal: true, Route: "a"})
+	sentFile.Lock()
+	armed := sentFile.timer != nil
+	sentFile.Unlock()
+	if !armed {
+		t.Fatal("masking armed no save")
+	}
+
+	SetSentPath(filepath.Join(b, "redact-sent"))
+	sentFile.Lock()
+	armed = sentFile.timer != nil
+	sentFile.Unlock()
+	if armed {
+		t.Error("the old path's save is still armed after the path changed")
+	}
+	if _, err := os.Stat(filepath.Join(a, "redact-sent")); err == nil {
+		t.Error("a's file was written after the path left it")
+	}
+	FlushSent()
+	if _, err := os.Stat(filepath.Join(b, "redact-sent")); err != nil {
+		t.Errorf("what was waiting never reached the new path: %v", err)
+	}
+}
+
+// A save whose timer has fired, and which waits for a write under way as
+// the path changes, writes nothing to the new path: stopping its timer
+// doesn't reach it any more. The new path here is a later test's folder,
+// or the config folder of a gateway that has saved nothing yet.
+func TestSentPathChangeDropsASaveThatFired(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	mu.Lock()
+	oldKey, oldPath := keyOf, keyPath
+	mu.Unlock()
+	t.Cleanup(func() {
+		FlushSent()
+		SetSentPath("")
+		Forget()
+		mu.Lock()
+		keyOf, keyPath = oldKey, oldPath
+		mu.Unlock()
+	})
+	restartRedact(t, a)
+	MaskJSON([]byte(`{"messages":[{"role":"user","content":"DB_PASSWORD=Wm6cacheCc29qy"}]}`), Options{Secrets: true, Personal: true, Route: "a"})
+
+	// a write under way: the change of path waits for it first, then the
+	// timer that fires, and a mutex lets its waiters in in that order
+	sentSaving.Lock()
+	moved := make(chan struct{})
+	go func() { SetSentPath(filepath.Join(b, "redact-sent")); close(moved) }()
+	untilStacks(t, "the change of path to wait", func(s string) bool {
+		return strings.Contains(s, "redact.SetSentPath(") && strings.Contains(s, "[sync.Mutex.Lock")
+	}, true)
+	sentFile.Lock()
+	if sentFile.timer == nil {
+		sentFile.Unlock()
+		sentSaving.Unlock()
+		t.Fatal("masking armed no save")
+	}
+	sentFile.timer.Reset(0)
+	sentFile.Unlock()
+	saving := func(s string) bool { return strings.Contains(s, "redact.sentChanged.func") }
+	untilStacks(t, "the save to wait", func(s string) bool { return saving(s) && strings.Contains(s, "[sync.Mutex.Lock") }, true)
+	sentSaving.Unlock()
+	<-moved
+	untilStacks(t, "the save to end", saving, false)
+	if _, err := os.Stat(filepath.Join(b, "redact-sent")); err == nil {
+		t.Error("the old path's save wrote to the new path")
+	}
+	FlushSent()
+	if _, err := os.Stat(filepath.Join(b, "redact-sent")); err != nil {
+		t.Errorf("what was waiting never reached the new path: %v", err)
+	}
+}
+
+// untilStacks waits until a goroutine whose stack is one is there, or,
+// with there false, until none is.
+func untilStacks(t *testing.T, what string, one func(string) bool, there bool) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		all := strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n")
+		if slices.ContainsFunc(all, one) == there {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("waited 20s for %s", what)
+		}
 	}
 }

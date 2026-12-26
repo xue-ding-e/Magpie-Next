@@ -119,7 +119,7 @@ func missingIn(asked string) []string {
 	// the members of a group of the user's own, each provider/model
 	var members []string
 	if isGroup {
-		for _, g := range load().Groups {
+		for _, g := range storedFile().Groups {
 			if g.ID == gid || slices.Contains(g.Former, gid) {
 				for _, m := range g.Members {
 					m, _ = MemberEffort(m)
@@ -128,7 +128,7 @@ func missingIn(asked string) []string {
 			}
 		}
 	}
-	saved := load().Providers
+	saved := storedFile().Providers
 	var out []string
 	for _, pp := range heldPlugins() {
 		if AskedOnly(pp.ID) {
@@ -172,6 +172,9 @@ type missingRead struct {
 var missingReads struct {
 	sync.Mutex
 	of map[string]*missingRead
+	// waiting counts the requests that waited on a read another started,
+	// for a test to know they have joined it before it ends
+	waiting int
 }
 
 // RelistForMissing reads again the list of each plugin provider whose
@@ -209,6 +212,7 @@ func relistMissing(ctx context.Context, id, asked string) bool {
 		missingReads.of[id] = s
 	}
 	if c := s.running; c != nil {
+		missingReads.waiting++
 		missingReads.Unlock()
 		select {
 		case <-c:

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,8 +68,13 @@ func openCodeVersionAt(at place) string {
 }
 
 // openCodeVersionParts is v's major, minor and patch; ok false for a v
-// that doesn't start with them.
+// that doesn't start with them. A build off one of OpenCode 2's channels
+// (OpenCodeChannelBuild), 0.0.0 by its numbers, is newer than every 2.x
+// release, so it reads as the newest 2.x.
 func openCodeVersionParts(v string) (n [3]int, ok bool) {
+	if OpenCodeChannelBuild(v) {
+		return [3]int{2, math.MaxInt32, 0}, true
+	}
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	parts := strings.SplitN(v, ".", 3)
 	if len(parts) < 2 {
@@ -111,10 +117,33 @@ func openCodeDiscovers(v string) bool {
 // reads it, for agent id (opencode, or a fork that keeps its shape, which
 // gets neither OpenCode 2's words nor the plugin).
 func openCodeFileAt(at place, path, id string, block func() any) ocFile {
+	list := openCodeListAt(at, id, "")
+	on := func(api string) any { return magpieProviderJSONOn("opencode", at.list(list), at.gw(), api) }
 	if id != "opencode" {
-		return ocFile{path: path, block: block}
+		return ocFile{path: path, block: block, on: on}
 	}
-	return ocFile{path: path, two: openCodeTwo(at), discover: openCodeDiscovers(openCodeVersionAt(at)), block: block}
+	two := openCodeTwo(at)
+	f := ocFile{path: path, two: two, discover: openCodeDiscovers(openCodeVersionAt(at)), block: block, on: on,
+		fixed: two && openCodeRowPick(at) != ""}
+	if at.spell == nil {
+		// OpenChamber's too (openCodeListOf): the plugin says which app
+		// started its OpenCode, and keeps OpenChamber's list for when
+		// magpie doesn't answer, where it isn't the file's
+		f.shared = true
+		f.chamber = func() any {
+			if openCodeListOf("openchamber") == openCodeListOf("") {
+				return nil
+			}
+			return openCodeBlockFor(at, id, "openchamber")
+		}
+		f.chamberOn = func(api string) any {
+			if openCodeListOf("openchamber") == openCodeListOf("") {
+				return nil
+			}
+			return magpieProviderJSONOn("opencode", at.list("openchamber"), at.gw(), api)
+		}
+	}
+	return f
 }
 
 // withoutModels is block without its models, which the plugin lists.
@@ -151,46 +180,69 @@ func openCodeModelList(block any) []gateway.OpenCodeModel {
 }
 
 func init() {
-	gateway.OpenCodeModels = func(two bool, api string) []gateway.OpenCodeModel {
+	gateway.OpenCodeModels = func(client string, two bool, api string) (string, []gateway.OpenCodeModel) {
 		// each model's own is OpenCode 2's alone (opencode_protocol.go):
 		// OpenCode 1's list stays on Chat
 		if _, ok := openCodePackages[api]; !ok || api == openCodeEach && !two {
 			api = ""
 		}
-		block := magpieProviderJSONOn("opencode", "opencode", gateway.URL(), api)
+		// a plugin that doesn't say which app started its OpenCode is a
+		// WSL distro's, whose config is its own, or one written before
+		// the plugin said, until the next sync: OpenCode's
+		agent := "opencode"
+		if client != "" {
+			agent = openCodeListOf(client)
+		}
+		block := magpieProviderJSONOn("opencode", agent, gateway.URL(), api)
 		if two {
 			block = openCodeNative(block)
 		}
-		return openCodeModelList(block)
+		return agent, openCodeModelList(block)
 	}
 }
 
 // openCodePluginFor is the plugin's source for magpie's block: the
 // gateway's address and key, and the models it lists when magpie doesn't
 // answer.
-func openCodePluginFor(block any) string {
+func openCodePluginFor(block any) string { return openCodePluginWith(block, nil, false) }
+
+// openCodePluginWith is openCodePluginFor for a config OpenChamber's
+// OpenCode reads too (shared): the plugin tells the gateway which app
+// started its OpenCode, and lists chamber's models, OpenChamber's where
+// they aren't block's, when magpie doesn't answer in OpenChamber's.
+func openCodePluginWith(block, chamber any, shared bool) string {
 	b, _ := block.(map[string]any)
 	o, _ := b["options"].(map[string]any)
 	// the protocol the models' variants are for, which the plugin asks
 	// them on (opencode_protocol.go): each model's own where one names a
 	// package of its own. With none, each model's own lists what Chat's
 	// does, and a sync writes the plugin again when the list changes
-	api := ""
-	for k, npm := range openCodePackages {
-		if npm == b["npm"] && k != openCodeEach {
-			api = k
-		}
+	// a package the client set (opencode_follow.go) as the file names it
+	pkg, _ := b["package"].(string)
+	if pkg == "" {
+		pkg, _ = b["npm"].(string)
 	}
+	api, _ := openCodeAPIOfPackage(pkg)
 	ms, _ := b["models"].(orderedJSON)
 	for _, p := range ms {
 		if e, _ := p.v.(map[string]any); e != nil && e["provider"] != nil {
 			api = openCodeEach
 		}
 	}
-	data, _ := json.Marshal(map[string]any{
+	m := map[string]any{
 		"baseURL": o["baseURL"], "apiKey": o["apiKey"], "api": api,
 		"v1": openCodeModelList(block), "v2": openCodeModelList(openCodeNative(block)),
-	})
+	}
+	if shared {
+		m["shared"] = true
+	}
+	if chamber != nil {
+		c := map[string]any{"v1": openCodeModelList(chamber), "v2": openCodeModelList(openCodeNative(chamber))}
+		if !reflect.DeepEqual(c["v2"], m["v2"]) || !reflect.DeepEqual(c["v1"], m["v1"]) {
+			m["chamber"] = c
+		}
+	}
+	data, _ := json.Marshal(m)
 	return strings.Replace(openCodePluginSource, "__MAGPIE__", string(data), 1)
 }
 
@@ -208,15 +260,20 @@ func (f ocFile) pluginSynced() error {
 	case !bytes.HasPrefix(edit.TrimBOM(cur), []byte(openCodePluginMark)):
 		return nil // the user's own
 	}
-	_, legacy := edit.GetJSON(f.path, "provider."+magpieID)
-	_, native := edit.GetJSON(f.path, openCodeNativeKey)
+	legacy := edit.HasJSON(f.path, "provider."+magpieID)
+	native := edit.HasJSON(f.path, openCodeNativeKey)
 	if !f.discover || !legacy && !native {
 		if cur == nil {
 			return nil
 		}
 		return os.Remove(path)
 	}
-	want := openCodePluginFor(f.block())
+	// on the protocol the client set, under providers for an OpenCode 2
+	key := openCodeV1Key
+	if f.two {
+		key = openCodeNativeKey
+	}
+	want := openCodePluginWith(f.blockAt(key)(), f.chamberAt(key), f.shared)
 	if string(cur) == want {
 		return nil
 	}
