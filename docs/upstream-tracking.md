@@ -254,7 +254,8 @@ gh run watch "$RUN_ID" -R "$NEXT_REPO" --exit-status
 - `windows-validation` 调用 `test.yml` 的 Windows 原生 Go 检查，`windows-ui` 运行覆盖账号设置、路由、词库和更新界面的 8 个文件，使用 Chromium 和 WebKit。完整 UI 清单由独立的 `test-ui.yml` 核验。
 - `package` 校验 Next 原生更新和发布契约，构建 Windows x64 桌面程序及 CLI，上传同一 SHA 的制品。
 - Linux、macOS 与主线全量 UI 分片独立报告。先取失败 job 的具体日志，检查同一原因是否也影响候选。升级拆分后的脚本时，对照 `docs/translating.md` 补齐各语言词典和占位符，执行 `test.yml` 的无浏览器检查。新版本保留本机暂停脱敏、重置优先及账号编辑器，专用测试验证读回和取消。
-- 失败时取对应运行的日志。完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片、失败文件（`files`）和未产出单文件报告的测试（`noSummary`）。后者可能在载入脚本时就中断。再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
+- 失败时取对应运行的日志。即使测试文件没有改动，`audit` 列出的 Next 独有 UI 用例也可能沿用已删除的上游页面。通过 `git log --diff-filter=D <官方提交> -- <路径>` 查明删除和迁移记录，按真实入口重放。路由组已独立成页，隐藏的路由页只会收到尚未结束的读取。使用真实额度刷新验证卡片位置、编辑焦点与草稿。会话筛选要检查菜单首尾能否用鼠标选中。
+- 完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片、失败文件（`files`）和未产出单文件报告的测试（`noSummary`）。后者可能在载入脚本时就中断。再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
 
 候选通过且远端 main 仍是其祖先时，获授权的发布者可做普通快进推送。推之前再确认 main 和候选 SHA。不要用 GitHub 的合并按钮、强推或重置替代快进。
 

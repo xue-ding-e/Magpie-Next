@@ -241,6 +241,18 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", "main"), self.initial)
         self.assertFalse(self.runs)
 
+    def test_audit_lists_only_extra_ui_fixtures_even_when_sources_match(self):
+        state = json.loads(git(self.dev, "show", "HEAD:" + sync.STATE))
+        put(self.dev, "internal/gui/tests/legacy.test.cjs", "// fixture\n")
+        put(self.dev, "internal/gui/tests/helper.cjs", "// helper\n")
+        put(self.dev, sync.STATE, json.dumps(dict(state, ui_tests=2)) + "\n")
+        save(self.dev, "Retain a historical test alongside a helper")
+        output = self.invoke("audit")
+        self.assertIn('Next-only UI tests (1): ["internal/gui/tests/legacy.test.cjs"]', output)
+        self.assertNotIn("first.test.cjs", output)
+        self.assertNotIn("helper.cjs", output)
+        self.assertFalse(self.runs)
+
     def test_release_controls_require_review(self):
         self.official(2, ".github/workflows/synthetic.yml")
         self.assertIn("controls need review", self.invoke("preview"))

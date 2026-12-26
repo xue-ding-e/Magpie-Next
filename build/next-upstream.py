@@ -169,7 +169,14 @@ def audit(head, state, tag):
     # Upstream ships verbatim fixtures and generated bundles with whitespace.
     # Check all differences introduced by Next against those original bytes.
     git("diff", "--check", state["commit"], head, "--")
-    report("audited", f"Next {head} · official {state['tag']} ({state['commit']}) · {count} UI files")
+    # A historical port can leave a test for a screen the official app
+    # has since replaced. List even unchanged Next-only fixtures so the
+    # maintainer can replay them alongside the new upstream coverage.
+    added = git("diff", "--no-renames", "--name-only", "-z", "--diff-filter=A",
+                state["commit"], head, "--", "internal/gui/tests").split(b"\0")
+    extra = [os.fsdecode(p) for p in added if p.endswith(b".test.cjs")]
+    report("audited", f"Next {head} · official {state['tag']} ({state['commit']}) · {count} UI files",
+           f"Next-only UI tests ({len(extra)}): " + json.dumps(extra, ensure_ascii=True))
 
 
 def candidate_tree(main, base, target):

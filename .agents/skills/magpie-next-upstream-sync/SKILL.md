@@ -30,7 +30,7 @@ description: 在 xue-ding-e/Magpie-Next 跟踪 yetone/magpie 源码。用户说�
 
 ## 验证和交付
 
-- 在候选提交上执行 `python -I -B -X utf8 build/next-upstream.py audit --tag v0.1.N`。它核对 Git 中的官方来源、递归 UI 清单、意外缺失文件和 Next 引入的空白错误。检查上游样本自身的空白时，先用 blob 验明来源，保留完整 SSE 分隔行和生成物。只有已复核的两个 Amp 启动脚本允许缺失，内容变化需重审。
+- 在候选提交上执行 `python -I -B -X utf8 build/next-upstream.py audit --tag v0.1.N`。它核对 Git 中的官方来源、递归 UI 清单、意外缺失文件和 Next 引入的空白错误。检查上游样本自身的空白时，先用 blob 验明来源，保留完整 SSE 分隔行和生成物。只有已复核的两个 Amp 启动脚本允许缺失，内容变化需重审。对 `Next-only UI tests` 逐项复验。用 `git log --diff-filter=D <官方提交> -- <路径>` 检查曾被官方删除的旧文件，核对替代页面、接口和覆盖范围后移植仍有价值的断言。
 - 人工候选也要按最近公开 Release 运行手册中的打包影响预检。识别所有新增路径和模式，补准入测试。`publish=false` 的验证不能证明主线的自动发布分类会通过。遇到 UI 分片失败，取同一 SHA 的 `diagnostics.json` 和各片 `spec.log`。分别看 `files` 中的断言失败和 `noSummary` 中的加载失败，文件缺报或分片不全时保持失败。先核对测试使用的模块、函数签名、状态接口和桌面事件注册是否与发布程序一致，保留所有断言。
 - 先对齐候选要求的 Go 工具链和缓存，Windows 令 `TEMP`、`TMP`、`GOTMPDIR` 指向同一个私有临时目录。重放更新夹具时，出现真实发布版本或公网请求就检查隔离配置并修正。检查上游拆出的页面模块及新增语言，运行词典完整性、导航超时和双浏览器用例。Windows 包验证与独立平台、全量 UI 分片分别报告。
 - 用户指定的内网机可按本机 `lan-cicd` 与 `xenterm` 技能补充 Linux 验证，联网准备工具和公开依赖后用隔离作业验证。仓库不记录私人连接配置。正式 Windows 验证和发布仍交给 Actions。
