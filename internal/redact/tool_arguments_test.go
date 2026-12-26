@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tidwall/gjson"
@@ -101,6 +102,40 @@ func TestMaskJSONEncryptedToolArguments(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a declaration change invalidates an opaque argument", func(t *testing.T) {
+		holdClean(t)
+		// Only the declaration changes. There is no sibling secret to
+		// disqualify the call from the clean message cache for us.
+		args, err := json.Marshal(`{"message":"` + cipher + `"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opaque := strings.Replace(call, string(arguments), string(args), 1)
+		body := `{"tools":[` + declaration + `],"input":[` + opaque + `,` + said(strings.Repeat("word ", cleanMin/5+1)) + `]}`
+		m := &fakeModel{values: map[string]string{cipher: "secret"}}
+		o := Options{Secrets: true, Model: m.find, ModelGeneration: "g1", Unread: new(atomic.Bool)}
+		asked := func() bool {
+			for _, batch := range m.asked {
+				if strings.Contains(strings.Join(batch, "\n"), cipher) {
+					return true
+				}
+			}
+			return false
+		}
+		out, _ := MaskJSON([]byte(body), o)
+		if !strings.Contains(gjson.GetBytes(out, "input.0.arguments").String(), cipher) || asked() {
+			t.Fatal("a declared opaque argument was processed as ordinary text")
+		}
+		body = strings.Replace(body, `"encrypted":true`, `"encrypted":false`, 1)
+		out, _ = MaskJSON([]byte(body), o)
+		if !asked() {
+			t.Fatal("the clean cache hid an argument after its declaration changed")
+		}
+		if strings.Contains(gjson.GetBytes(out, "input.0.arguments").String(), cipher) {
+			t.Fatal("the model match was not applied after the declaration changed")
+		}
+	})
 
 	t.Run("plaintext and nested lookalikes remain private", func(t *testing.T) {
 		body := `{"tools":[` + declaration + `],"input":[{"type":"function_call","namespace":"collaboration","name":"followup_task","arguments":` + string(arguments) + `},{"type":"function_call","name":"shell","arguments":"{\"type\":\"function_call\",\"encrypted_content\":\"gAAAAA_fake==\",\"message\":\"DB_PASSWORD=` + secret + `\"}"}]}`

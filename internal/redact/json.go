@@ -1213,10 +1213,11 @@ const (
 )
 
 type rootIndex struct {
-	arguments argumentRules // opaque fields declared by a sealed tool call
-	rootFlags uint8
-	exact     map[string]uint8
-	prefix    map[string]uint8
+	arguments        argumentRules // opaque fields declared by a sealed tool call
+	checkedArguments bool          // no repeated full scans of an ordinary request
+	rootFlags        uint8
+	exact            map[string]uint8
+	prefix           map[string]uint8
 }
 
 func buildRootIndex(signed, args, defs []string) rootIndex {

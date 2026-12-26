@@ -20,8 +20,7 @@ func functionArguments(v any) argumentRules {
 	if request == nil {
 		return nil
 	}
-	var encrypted map[string]map[string]bool
-	encrypted = make(map[string]map[string]bool)
+	encrypted := make(map[string]map[string]bool)
 	var declarations func([]any, string)
 	declarations = func(tools []any, namespace string) {
 		for _, raw := range tools {
@@ -67,8 +66,7 @@ func functionArguments(v any) argumentRules {
 			declarations(tools, "")
 		}
 	}
-	var rules argumentRules
-	rules = make(argumentRules)
+	rules := make(argumentRules)
 	add := func(path string, call map[string]any, sealed bool) {
 		if _, ok := call["arguments"].(string); !ok {
 			return
@@ -115,12 +113,15 @@ func (w *flagWalker) argumentValue(flags uint8, key, value string) string {
 	}
 	// Declarations are needed only for inputs carrying a sealed field.
 	// Read them at most once across the model and masking passes.
-	if w.ri.arguments == nil && bytes.Contains(w.in, []byte("encrypted_content")) {
-		var request map[string]any
-		d := json.NewDecoder(bytes.NewReader(w.in))
-		d.UseNumber()
-		if d.Decode(&request) == nil {
-			w.ri.arguments = functionArguments(request)
+	if !w.ri.checkedArguments {
+		w.ri.checkedArguments = true
+		if bytes.Contains(w.in, []byte("encrypted_content")) {
+			var request map[string]any
+			d := json.NewDecoder(bytes.NewReader(w.in))
+			d.UseNumber()
+			if d.Decode(&request) == nil {
+				w.ri.arguments = functionArguments(request)
+			}
 		}
 	}
 	fields := w.ri.arguments[string(w.path)]

@@ -84,6 +84,10 @@ of scanned text, 4,096 candidate matches and 128 KiB of placeholder growth;
 exceeding them blocks the send rather than sending partially masked content.
 Local literals do not enter password hints or the remembered-known-secret index.
 The lists are excluded from ordinary setup backup and synchronization.
+With a local list active, every request is scanned against that generation
+and its whole budget. A result cached as clean under other rules cannot
+skip this scan. A tool argument exempted by a separate declaration is also
+checked again when the declaration changes.
 
 The masker treats serialized tool arguments as JSON: Responses `input` function calls and Chat messages' function/tool calls expose their string values to the privacy model, while their quotes, escapes and delimiters stay structural. A model span reaching the end of a value therefore cannot consume the argument document's closing syntax. In a Responses function call carrying the backend's seal, a parameter declared `encrypted: true` retains its opaque ciphertext; declarations in `tools`, historical `additional_tools` and `tool_search_output` all count. Ordinary sibling parameters remain subject to masking. Decoded values retain their field context for computer-use element tokens: automatic detection keeps a valid token usable, while explicit user literals and regular-expression rules can still mask it. These positions and the nested JSON walk are defined by `functionArguments` and `walkArguments` in [`internal/redact/tool_arguments.go`](../../internal/redact/tool_arguments.go). `TestMaskJSONToolArgumentsKeepJSON`, `TestMaskJSONEncryptedToolArguments` and `TestDecodedElementTokensKeepExplicitMasking` cover malformed-span recovery, plaintext masking, protocol-shaped user values, restoration and a second masking pass.
 
