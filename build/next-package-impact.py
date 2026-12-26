@@ -6,9 +6,9 @@ Validation is a separate job and is never path-filtered by this script.
 import os,re,subprocess
 SHA=re.compile(r'[0-9a-f]{40}\Z')
 TEST=re.compile(rb'internal/gui/tests/[A-Za-z0-9_-]+\.test\.cjs\Z')
-GO_TEST=re.compile(rb'(?:(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3))/(?:[A-Za-z0-9_-]+/)*)?[A-Za-z0-9_]+_test\.go\Z')
-GO_SOURCE=re.compile(rb'(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3))/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_]+\.go\Z')
-TESTDATA=re.compile(rb'(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3))/(?:[A-Za-z0-9_-]+/)*testdata/.+\Z')
+GO_TEST=re.compile(rb'(?:(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3|clipboard|govalidator))/(?:[A-Za-z0-9_-]+/)*)?[A-Za-z0-9_]+_test\.go\Z')
+GO_SOURCE=re.compile(rb'(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3|clipboard|govalidator))/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_]+\.go\Z')
+TESTDATA=re.compile(rb'(?:internal|plugins|third_party/(?:jsonschema|yaml\.v3|clipboard|govalidator))/(?:[A-Za-z0-9_-]+/)*testdata/.+\Z')
 DOC=re.compile(rb'docs/subsystems/[A-Za-z0-9_-]+\.md\Z')
 DOCS={b'README.md',b'README.zh-CN.md',b'internal/gui/tests/README.md',
       b'.agents/skills/magpie-next-upstream-sync/SKILL.md',
@@ -35,6 +35,12 @@ CI={b'.github/workflows/next-windows-package.yml',b'build/next-package-impact.py
     b'build/darwin/footprint-overlay.sh',b'build/darwin/footprint_test.go'}
 CI.update({b'build/darwin/entitlements_test.go',b'build/darwin/magpie.entitlements',b'build/darwin/magpie.icns',
            b'native/privacy-filter/pf-serve.cpp'})
+DOCS.update({b'docs/translating.md',b'third_party/clipboard/LICENSE',b'third_party/clipboard/MAGPIE.md',
+             b'third_party/govalidator/LICENSE',b'third_party/govalidator/MAGPIE.md'})
+CI.update({b'.dockerignore',b'.github/workflows/vuln.yml',b'build/assetpack/main_test.go',b'build/chatpack/main.go',
+           b'build/chatpack/main_test.go',b'build/darwin/main_test.go',b'build/darwin/overlay-go.sh',
+           b'build/darwin/skydive/Info.plist',b'build/darwin/skydive/skydive.entitlements',
+           b'build/datapack/main.go',b'build/datapack/main_test.go',b'build/delta/main.go',b'build/leandeps.sh'})
 # These reviewed scripts retain executable Git modes. The pinned upstream
 # upgrades add the footprint overlay and package sharder. Other additions,
 # symlinks and mode/type transitions still need separate review.
@@ -50,6 +56,13 @@ FIXTURES={b'internal/gui/tests/app-pages.cjs',b'internal/gui/tests/btn-align.cjs
           b'internal/gui/tests/fixtures/plugins-github-31.json'}
 FIXTURES.update({b'internal/gui/tests/agent-models-waits.cjs',b'internal/gui/tests/model-sheet.cjs',
                  b'internal/gui/tests/skills-win-fixture.cjs',b'internal/gui/tests/fixtures/look-wallpaper.json'})
+FIXTURES.update(b'internal/gui/tests/'+p for p in (
+    b'artifact-streams.cjs',b'card-cramp.cjs',b'fixtures/chen-group-bars.json',b'fixtures/chen-group-tokens.json',
+    b'fixtures/key-badge.cjs',b'fixtures/line-mid.otf',b'fixtures/look-wall-ink.json',b'fixtures/notes-v0.1.6280.md',
+    b'held-write.cjs',b'ink-clip.cjs',b'linkglyph.cjs',b'one-step.cjs',b'package.json',b'page-going.cjs',
+    b'page-unheard.cjs',b'playwright.cjs',b'row-line.cjs'))
+# The upstream CLI fixture is executable test data.
+EXECUTABLE_FIXTURE = b'internal/agent/testdata/cursorcli/cursor-agent'
 # Explicit build inputs and files embedded by the linked Go source include
 # modules split out of app.js and the masking dictionaries. The former
 # icon.png remains listed so its upstream replacement can be classified.
@@ -72,6 +85,20 @@ PRODUCT_FILES={b'internal/provider/opencode_prompt_2.4.4.txt',b'internal/signinp
                b'internal/update/launcher-amd64.com',b'internal/update/launcher-arm64.com'}
 PRODUCT_FILES.update(f'internal/gui/traylinux/bird-{size}.png'.encode()
                      for size in (16,20,22,24,32,40,44,48,64))
+# site/embed.go brings linkcomments.js into internal/artifact/lanserve.go.
+PRODUCT_FILES.update({b'site/embed.go',b'site/linkcomments.js',b'internal/artifact/jsx_runner.js',b'internal/artifact/lanview.html',
+                      b'internal/artifact/marked_safe.js',b'internal/catalog/bundled/maker_prices.json',
+                      b'internal/gateway/chatpage/favicon.svg',b'internal/gui/desktopscheme_gtk3.h',
+                      b'internal/imgmask/vision_darwin.m',b'internal/ppocr/kern_amd64.s',b'internal/ppocr/kern_arm64.s',
+                      b'internal/provider/keychain_long.js',b'internal/skydive/native_darwin.h',b'internal/skydive/native_darwin.m',
+                      b'third_party/clipboard/go.mod',b'third_party/govalidator/go.mod'})
+PRODUCT_FILES.update(f'internal/gui/trayloop/loop-{i:02d}.png'.encode() for i in range(12))
+PRODUCT_FILES.update(f'internal/artifact/templates/{name}.html'.encode()
+                     for name in '3d data design docs motion sheets slides whiteboard'.split())
+PRODUCT_FILES.update(b'internal/artifact/libs/'+p for p in (
+    b'THIRD_PARTY_LICENSES.txt',b'dm-sans.woff2',b'fonts.css',b'grid.css.gz',b'inter.woff2',b'katex.css.gz',b'space-grotesk.woff2'))
+PRODUCT_FILES.update(f'internal/artifact/libs/{name}.js.gz'.encode()
+                     for name in 'chart d3 grid jsx katex lodash lucide marked mermaid papaparse pele react-dom react recharts tailwind three-188 three'.split())
 PRODUCT_TREES=(b'internal/gui/assets/',b'internal/omarchy/widget/',b'internal/browserext/ext/',
                b'third_party/jsonschema/metaschemas/',b'build/windows/')
 # The site is deployed separately; its known scripts, docs and public assets
@@ -90,6 +117,10 @@ SITE_FILES={b'site/card.browser.mjs',b'site/cards.js',b'site/chan.browser.mjs',b
             b'site/public/llms-full.txt',b'site/public/llms.txt',b'site/public/robots.txt',b'site/public/sitemap.xml'}
 SITE_FILES.update({b'site/deck.browser.mjs',b'site/deck/build.mjs',b'site/deck/main.js',b'site/libshares.js',
                    b'site/public/deck.css',b'site/public/deck.js',b'site/public/omarchy.css',b'site/signin.browser.mjs'})
+SITE_FILES.update(b'site/'+p for p in (
+    b'deck/sound.js',b'indexnow.mjs',b'linkcomments.browser.mjs',b'livestub.mjs',b'md.js',b'notes-cli.mjs',
+    b'notes.mjs',b'picture.js',b'pluginpage.js',b'public/fonts/OFL.txt',b'public/fonts/newsreader-light.woff2',
+    b'public/fonts/newsreader.woff2',b'replay.browser.mjs',b'servercode.js',b'sitemap-dates.tsv',b'sitemap.mjs',b'wall-thumb.browser.mjs'))
 SITE_TEST=re.compile(rb'site/[A-Za-z0-9_-]+\.test\.mjs\Z')
 SITE_ASSET=re.compile(rb'site/public/(?:docs/[A-Za-z0-9_/-]+\.(?:md|html)|(?:icons|img)/[A-Za-z0-9_./-]+\.(?:svg|png|webp|jpg|jpeg|gif|mp4))\Z')
 # Reviewed embedded host and its synthetic regression require a new package,
@@ -112,8 +143,8 @@ def classify(raw):
   regular=(status==b'M' and before==after==b'100644')
   added=(status==b'A' and before==b'000000' and after==b'100644' and old==b'0'*40)
   deleted=(status==b'D' and before==b'100644' and after==b'000000' and new==b'0'*40)
-  executable=(path in EXECUTABLE_CI and status==b'M' and before==after==b'100755' or
-              path in EXECUTABLE_ADDITIONS and status==b'A' and before==b'000000' and after==b'100755' and old==b'0'*40)
+  executable=((path in EXECUTABLE_CI or path==EXECUTABLE_FIXTURE) and status==b'M' and before==after==b'100755' or
+              (path in EXECUTABLE_ADDITIONS or path==EXECUTABLE_FIXTURE) and status==b'A' and before==b'000000' and after==b'100755' and old==b'0'*40)
   assert regular or added or deleted or executable,'Unclassified mode/type transition'
   if path in CI:
    assert regular or added or executable,'Deleting classification controls needs separate review'

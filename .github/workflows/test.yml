@@ -202,14 +202,31 @@ jobs:
             TestCodexPersistentWholeResponse \
             TestCodexPersistentMarkers \
             TestCodexPersistentNoEffortUpdate \
+            TestCodexOverloadWait \
+            TestCodexOverloadSharesWaitBeforeRetrying \
+            TestRefusedMagpieCompactionGoesAsText \
+            TestGroupPlanIsTheNextRequestsOrder \
+            TestMaskingServicePausesLocalDictionary \
+            TestRealtimeMasked \
             TestCodexRelayPassesOwnTurnOn
           run_exact ./internal/sessions \
             TestPortCodexRolloutsRevisitsShortPaginatedSummary \
             TestPortCodexRolloutsKeepsPaginatedReferences \
-            TestPortCodexRolloutsLeavesAnOpenThread
-          run_exact ./internal/agent TestWSLColdPlaceOpensNothing
-          run_exact ./internal/gui TestGatewayPauseAndResume
-          run_exact ./internal/provider TestResetPriorityDue TestResetPriorityParse
+            TestPortCodexRolloutsLeavesAnOpenThread \
+            TestPortCodexRolloutsIncompleteScan \
+            TestDshDirInCustomDataDirectory TestDshDirInDshNext
+          run_exact ./internal/agent TestWSLColdPlaceOpensNothing TestWSLProbeMarksCodexDesktopRuntime \
+            TestConnectCodexTwinsSkipsAndCleansCodexDesktopRuntime TestDshNextDataDirectory TestEveryFieldLabelHasTUIZh
+          run_exact ./internal/library TestDshNextSkillTarget
+          run_exact ./internal/gui TestGatewayPauseAndResume TestWallOverlaysStayOpaque TestCoreScriptBudget \
+            TestSessionsListMakesOnlyTheGatewayRowsItShows TestMaskingServiceSwitchKeepsSettings \
+            TestUpdateNotesTasksEndWithBackend TestUpdateNotesTasksStayAsync TestUpdateUrgentNotesKeepOwnerVersion \
+            TestUpdateAvailableFixtureEndsItsNotes TestRestartTakesTheNewestOut TestRestartClickOutlastsASlowFeed
+          run_exact ./internal/redact TestMaskJSONToolArgumentsKeepJSON TestMaskJSONEncryptedToolArguments \
+            TestCleanUnderItsOptions TestCleanPartsKeepTheirPlace
+          run_exact ./internal/tui TestEveryWordHasZh
+          run_exact ./internal/provider TestResetPriorityDue TestResetPriorityParse TestProviderFieldsSortedForSync \
+            TestImportTargetCheckedAfterTheRefresh TestImportCodexSnapshotPreservesSelectedWorkspace
           run_exact ./internal/gateway \
             TestQuotaFirstAccountOrder \
             TestQuotaFirstAutoAffinity \
@@ -343,9 +360,9 @@ jobs:
         timeout-minutes: 15
         if: runner.os == 'Windows'
         run: |
-          source_tests='^(TestDefaultDistributionIsNext|TestFixtureFeedScope|TestFixtureFeedRequiresSandbox|TestStageBinaryAllowsIsolatedFixtureAcrossPlatforms)$'
+          source_tests='^(TestDefaultDistributionIsNext|TestFixtureFeedScope|TestFixtureFeedRequiresSandbox|TestFixtureFeedRefusalStaysOffline|TestStageBinaryAllowsIsolatedFixtureAcrossPlatforms)$'
           go test -mod=readonly -tags nogui -count=1 -timeout=180s -list "$source_tests" ./internal/update | tee "$RUNNER_TEMP/next-source-tests.txt"
-          for name in TestDefaultDistributionIsNext TestFixtureFeedScope TestFixtureFeedRequiresSandbox TestStageBinaryAllowsIsolatedFixtureAcrossPlatforms; do
+          for name in TestDefaultDistributionIsNext TestFixtureFeedScope TestFixtureFeedRequiresSandbox TestFixtureFeedRefusalStaysOffline TestStageBinaryAllowsIsolatedFixtureAcrossPlatforms; do
             grep -Fx "$name" "$RUNNER_TEMP/next-source-tests.txt"
           done
           go test -mod=readonly -tags nogui -count=1 -timeout=180s -run "$source_tests" ./internal/update
@@ -401,6 +418,7 @@ jobs:
       # is an omp.cmd: both are laid out in temporary homes, and what magpie
       # writes for them is checked (#11351, #11363).
       - name: Windows Oh My Pi
+        timeout-minutes: 15
         if: runner.os == 'Windows'
         run: go test -v -count=1 ./internal/proc ./internal/agent -run '^Test(Tern|Omp(Decides|Ran|Tern))'
 
@@ -408,6 +426,7 @@ jobs:
       # homes: it is found there, and updated by pi update only (huoxin on X).
       # OpenCode's, MiMo Code's, Kimi Code's and Ante's are found in theirs.
       - name: Windows Pi
+        timeout-minutes: 15
         if: runner.os == 'Windows'
         run: go test -v -count=1 ./internal/proc ./internal/agent -run '^Test(Pi(Installers(Found|Folder|Update|Models)|OffPath|Managed)|InstallersOwnFolders)'
 
@@ -555,7 +574,7 @@ jobs:
         # the rest of internal/gui/tests needs Playwright and isn't run here;
         # these read the sources, and went red on main after pushes that ran
         # chosen GUI files only (#5425)
-        run: node --test internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs
+        run: node --test internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs internal/gui/tests/usage-stale-answer.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs
 
       # On a step failure/cancellation, remove only the home created above.
       # A lost runner or job-level hard timeout may preempt cleanup/upload.

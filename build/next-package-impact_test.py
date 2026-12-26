@@ -142,6 +142,18 @@ for path in [b'internal/gui/tests/model-sheet.cjs',b'build/darwin/magpie.entitle
 expect(raw(b'site/deck/main.js'),(False,False))
 reject(raw(b'.agents/setup',b'A',b'000000',b'100755'))
 reject(raw(b'internal/gui/traylinux/unknown.png'))
+# The app embeds the site's comments and the offline artifact libraries.
+for path in [b'site/embed.go',b'site/linkcomments.js',b'internal/artifact/libs/chart.js.gz',
+             b'internal/artifact/templates/docs.html',b'internal/gui/trayloop/loop-11.png',
+             b'third_party/clipboard/clipboard.go',b'third_party/govalidator/go.mod']:
+ expect(raw(path,b'A',b'000000'),(True,True))
+ reject(raw(path+b'.old'))
+expect(raw(b'site/linkcomments.browser.mjs'),(False,False))
+expect(raw(b'internal/gui/tests/page-going.cjs'),(True,False))
+expect(raw(b'internal/agent/testdata/cursorcli/cursor-agent',b'A',b'000000',b'100755'),(True,False))
+reject(raw(b'internal/agent/testdata/cursorcli/other',b'A',b'000000',b'100755'))
+reject(raw(b'internal/gui/trayloop/loop-12.png'))
+reject(raw(b'internal/artifact/libs/unknown.js.gz'))
 # Exercise real main output semantics against synthetic git evidence, no repository credentials.
 with tempfile.TemporaryDirectory(prefix='impact-main.') as d:
  oldenv=dict(os.environ);realgit=m.git;head='b'*40
