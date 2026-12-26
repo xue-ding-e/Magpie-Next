@@ -3715,6 +3715,10 @@ func (c candidate) full(now time.Time) time.Time {
 // fullAt is full with a window used up at share.
 func (c candidate) fullAt(share float64, now time.Time) time.Time {
 	a, _ := c.allowance()
+	return c.fullWith(a, share, now)
+}
+
+func (c candidate) fullWith(a provider.Allowance, share float64, now time.Time) time.Time {
 	if spendsCredits(c.p, a) || c.p.Account == nil && a.OnCredits() {
 		return time.Time{}
 	}
@@ -3742,7 +3746,17 @@ func (c candidate) usedUp(now time.Time) bool {
 	if acct := c.p.Account; acct != nil && acct.UsageAgent() == "codex" && provider.CodexCredits(acct.User) {
 		return false
 	}
-	return !c.full(now).IsZero()
+	a, _ := c.allowance()
+	share := provider.SpentShareOf(c.p.Routing)
+	if c.p.ResetPriority != nil {
+		// The priority window can spend the last 2%. Do not undo that
+		// choice when ordering spent candidates or spreading new turns.
+		m := c.windowsModel()
+		if used, _ := a.For(m, now); !resetDue(c.p, a, m, now, used).IsZero() {
+			share = 100
+		}
+	}
+	return !c.fullWith(a, share, now).IsZero()
 }
 
 // onCredits: c is a Codex account that goes on past its allowance on its
