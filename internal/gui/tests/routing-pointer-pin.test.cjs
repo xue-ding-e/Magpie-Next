@@ -1,12 +1,9 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// Routing: the groups stay under the pointer as requests come in (cwfox67 on
-// X: picking a manual group's model meant fighting the page, which shook as
-// it updated). With the groups low in the view, as they are at the page's
-// foot, the requests list above them kept its place and grew, so a group's
-// card slid down from under the pointer with each request. With the pointer
-// on a manual group's card and requests streaming in, the card stays where
-// it is on the screen. In Chromium and WebKit, at a phone's width and a
-// desk's.
+// cwfox67 on X: a manual group should stay under the pointer while the
+// gateway is busy. Since groups moved off Routing, only the outstanding
+// long poll can complete on this page. The live updates that still redraw
+// the card are its accounts' quotas. Exercise both, then actually press
+// the card under the pointer. Run on a phone and a desktop, in both engines.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fs = require("node:fs/promises");
@@ -29,8 +26,8 @@ function req(id, step) {
 }
 const first = [101, 102, 103].map((i) => req(i, "done"));
 const models = [{ id: "a/sol", name: "sol", providerName: "A", icon: "generic" }, { id: "b/flash", name: "flash", providerName: "B", icon: "generic" }];
-const base = { members: ["a/sol", "b/flash"], ready: true, memberInfo: [{ id: "a/sol", ready: true }, { id: "b/flash", ready: true }], offers: [], shared: [] };
-const groups = { models, pools: [], groups: [{ ...base, id: "hand", name: "Hand", routing: "manual", pick: "a/sol", picked: "a/sol" }, { ...base, id: "auto", name: "Auto", routing: "order" }] };
+const base = { members: ["a/sol", "b/flash"], ready: true, memberInfo: [{ id: "a/sol", provider: "a", name: "A", ready: true }, { id: "b/flash", provider: "b", name: "B", ready: true }], offers: [], shared: [] };
+const groups = { models, pools: [], deciders: [], found: true, groups: [{ ...base, id: "hand", name: "Hand", routing: "manual", pick: "a/sol", picked: "a/sol" }, { ...base, id: "auto", name: "Auto", routing: "order" }] };
 function serve(feed) {
   const state = { agents: [{ id: "codex", name: "Codex", path: "/test/codex", fields: [] }], profiles: [], settings: { lang: "en", theme: "light" } };
   return async (route) => {
@@ -41,9 +38,10 @@ function serve(feed) {
     if (url.pathname === "/api/gateway/trace") {
       const trace = (routes) => json({ mine: true, now: new Date().toISOString(), seq: routes.length ? routes[routes.length - 1].seq : Number(url.searchParams.get("after")), totals: { requests: 0, rerouted: 0, errors: 0 }, routes });
       if (!url.searchParams.get("wait")) return trace(first);
-      return trace([await new Promise((res) => { feed.next = res; })]);
+      return trace(await new Promise((res) => { feed.next = res; }));
     }
     if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [], routes: [] });
+    if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json(groups);
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true, url: "http://127.0.0.1:3999" } });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -67,39 +65,54 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const feed = {};
         await page.route("**/*", serve(feed));
         await page.goto("http://magpie.test/?view=routing");
-        await page.locator(".rt-group").first().waitFor();
-        await page.waitForTimeout(1500);
-        // the reader wheels down to the groups, then puts the pointer on the
-        // manual group's card
-        // over the view, not the sidebar beside it
-        const v = await page.locator("#view-routing").boundingBox();
-        await page.mouse.move(v.x + 8, h / 2);
-        for (let i = 0; i < 80; i++) {
-          const top = await page.evaluate(() => document.querySelector(".rt-group").getBoundingClientRect().top);
-          if (top < 300) break;
-          await page.mouse.wheel(0, Math.min(200, top - 250));
-          await page.waitForTimeout(60);
+        await page.locator(".rt-req").nth(first.length - 1).waitFor();
+        const into = page.locator("#rtToGroups");
+        if (await into.isVisible()) await into.click();
+        else await page.locator('#nav button[data-view="groups"]').click();
+        const group = page.locator('#view-groups .rt-group[data-id="hand"]');
+        await group.waitFor();
+        await page.waitForFunction(() => Array.isArray(quotas));
+        const update = async (amount) => {
+          const line = group.locator(".rt-gquota").first();
+          const old = await line.count() ? await line.innerText() : "";
+          const cards = ["first", "second"].map((user) => ({
+            provider: "a", name: "A", kind: "subscription", icon: "generic", user, plan: "Pro", readAt: iso(Date.now()),
+            windows: [{ name: "Credits", amount, limit: 500, unit: "credits", used: 100 * amount / 500, resetsAt: iso(Date.now() + 864e5) }],
+          }));
+          await page.evaluate((cards) => { quotas = cards; }, cards);
+          await page.waitForFunction((old) => {
+            const line = document.querySelector('#view-groups .rt-group[data-id="hand"] .rt-gquota');
+            return line && line.innerText && line.innerText !== old;
+          }, old);
+        };
+        await update(400);
+        await group.scrollIntoViewIfNeeded();
+        const b = await group.boundingBox();
+        const point = { x: b.x + 40, y: b.y + 10 };
+        await page.mouse.move(point.x, point.y);
+        const held = async () => {
+          const card = await group.boundingBox();
+          assert(Math.abs(card.y - b.y) <= 1.5, "the card moved from " + b.y + " to " + card.y);
+          assert(await group.evaluate((g, p) => g.contains(document.elementFromPoint(p.x, p.y)), point), "the manual group left the pointer");
+        };
+        await held();
+        // Complete the poll held when the reader changed pages. The
+        // hidden Routing page must not start another until it is visible.
+        const pending = page.waitForResponse((r) => r.url().includes("gateway/trace?") && r.url().includes("wait=1"));
+        const rows = [];
+        for (let id = 104; id < 112; id++) for (const step of ["start", "read", "done"]) rows.push(req(id, step));
+        assert(feed.next, "Routing requested its next trace");
+        feed.next(rows);
+        feed.next = null;
+        assert.deepEqual((await (await pending).json()).routes.map((r) => r.seq), rows.map((r) => r.seq));
+        for (const amount of [350, 250, 150, 50]) {
+          await update(amount);
+          await held();
         }
-        await page.waitForTimeout(300);
-        const b = await page.locator(".rt-group").first().boundingBox();
-        await page.mouse.move(b.x + 40, b.y + 10);
-        await page.waitForTimeout(100);
-        const at = () => page.evaluate(() => [document.querySelector(".rt-group").getBoundingClientRect().top, document.querySelector(".rt-reqs").offsetHeight, document.querySelector("#rt").offsetHeight]);
-        const was = await at(), seen = [];
-        for (let id = 104; id < 112; id++) for (const s of ["start", "read", "done"]) {
-          for (let i = 0; i < 60 && !feed.next; i++) await page.waitForTimeout(50);
-          const next = feed.next;
-          assert(next, "the page asks for the next trace");
-          feed.next = null;
-          next(req(id, s));
-          await page.waitForTimeout(250);
-          seen.push(await at());
-        }
-        const last = seen[seen.length - 1];
-        assert(last[1] + last[2] - was[1] - was[2] > 50 || w < 760, `what is above the groups really changed: ${JSON.stringify([was, last])}`);
-        for (const s of seen) assert(Math.abs(s[0] - was[0]) <= 1.5, `the card stayed under the pointer: ${was[0]} → ${seen.map((x) => Math.round(x[0])).join(" ")}`);
+        assert.equal(feed.next, null, "the hidden trace kept polling");
+        await page.mouse.click(point.x, point.y);
+        await page.locator("#view-groups .rt-gedit").waitFor();
         assert.deepEqual(errors, []);
-        feed.next?.(req(999, "done"));
         await context.close();
       });
     }
