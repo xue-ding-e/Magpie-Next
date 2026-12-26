@@ -16,7 +16,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
-const { watchSettingsReads, settingsDrawn } = require("./reader.cjs");
+const { watchSettingsReads, settingsDrawn, reach, scrollStill } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const words = {
@@ -91,8 +91,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
         await page.locator("#panelKeyRow").hover();
         await page.mouse.wheel(0, 120);
-        await page.waitForTimeout(300);
-                // where the row is on the screen: nothing the row does moves it
+        // A translated toolbar can cover the top of the recorder. Move
+        // it fully into view before recording the position so a click's
+        // own automatic scroll is not attributed to the shortcut change.
+        await reach(page, rec);
+        await scrollStill(page.locator("#view-settings"));
+        // where the row is on the screen: nothing the row does moves it
         const top = () => page.evaluate(() => { const v = document.querySelector("#view-settings"); return `${Math.round(document.querySelector("#panelKeyRow").getBoundingClientRect().top)} (${v.scrollTop}/${v.scrollHeight - v.clientHeight})`; });
         const at = await top();
 
