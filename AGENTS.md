@@ -25,7 +25,9 @@ tracking runs in GitHub Actions. Local handoff starts on user request.
 Before delivering a full upstream batch, replay both lists from the sync
 audit. They cover UI tests added by Next and upstream tests changed here.
 Check historical upstream deletions and newer screens even when an old
-test merged without a textual conflict.
+test merged without a textual conflict. A timed-out shard may retain
+individual results. Keep it incomplete until a full run verifies its
+inputs and every selected test file.
 
 A successful preview can still say `manual review`. Check the pinned target
 and any newer release separately. Finish and retire the pin before starting

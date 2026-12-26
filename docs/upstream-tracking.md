@@ -179,7 +179,9 @@ Windows 下同步涉及 DSH 时，运行 `go test -count=1 -run '^Test(Dsh|KeepD
 | Linux | 验证受影响的 Linux 包和功能。涉及原生 GUI 时按工作流安装 GTK 3 和 WebKitGTK 4.1，使用 gtk3 标签。无图形环境可跑 nogui 范围，记录原生 GUI 尚待哪项检查。 |
 | macOS | 验证受影响的 macOS 包和功能。涉及原生 GUI 时使用本机工具链和 WebKit。需要真实桌面时使用受控的交互会话。 |
 
-完整 UI 清单按最终候选的文件计数。分片器从 `build/next-upstream.json` 的 `ui_tests` 读取预期总数，核对平铺清单和递归清单一致，再按文件名排序、按序号取模分到 12 片。工作流最多同时跑 4 片，每片文件并发数为 2。`coverage` 汇总同一源码和截图基准的报告，核对各片成功、互不重叠且覆盖全部文件。[分片器](../build/ui-test-shard.mjs) · [完整 UI 工作流](../.github/workflows/test-ui.yml)
+完整 UI 清单按最终候选的文件计数。分片器从 `build/next-upstream.json` 的 `ui_tests` 读取预期总数，核对平铺清单和递归清单一致，再按文件名排序、按序号取模分到 24 片。工作流最多同时跑 4 片，每片文件并发数为 2。每片的测试步骤仍限 165 分钟。`coverage` 汇总同一源码和截图基准的报告，核对各片成功、互不重叠且覆盖全部文件。[分片器](../build/ui-test-shard.mjs) · [完整 UI 工作流](../.github/workflows/test-ui.yml)
+
+当长分片频繁接近运行上限时，先检查每个文件的事件耗时和中断位置。7746 的第 0、2 片在 165 分钟被中断，分别缺少 24 和 4 份文件摘要。分片总数从 12 翻倍后，原第 `i` 片分为 `i` 和 `i + 12` 两片，仍由同一套断言核验。修改分片数量时同时维护工作流矩阵和分片器的 `SHARDS`，运行 `node --test --test-concurrency=1 build/ui-test-shard.test.mjs`。Windows 上临时 Git 仓库需要能核对文件所有权的目录，优先使用本机 NTFS 临时目录。
 
 以 UI 和词库改动为例，在已隔离的当前平台执行以下用例。首条 Node 命令可单独核对文件总数，无需浏览器。Windows 的更新安装和回滚用例使用临时二进制与合成服务。
 
@@ -265,7 +267,7 @@ gh run watch "$RUN_ID" -R "$NEXT_REPO" --exit-status
 - 对照本批官方 commit 复验两份清单。`Next-only UI tests` 是 Next 新增的文件，`Next-modified UI tests` 是双方共有而 Next 改过的文件。两者都可能跨多个批次保留。记录源码 SHA、实际对照基线、运行文件和每个文件的结果。复验期间如有新提交，逐项核对测试文件和输入差异，在最终候选复跑受影响的检查。
 - 列表刷新可能替换 DOM 节点。鼠标命中和实际移动应使用同一份实时坐标，保留原位置和显隐断言。个人 Windows 机器上保持系统路径可用，将测试的用户目录和临时目录隔离。对不依赖仓库工作目录的用例，使用私有工作目录和绝对路径。检查输入法或系统写入的临时文件，确认来源后单独处理。
 - 失败时取对应运行的日志。即使测试文件没有改动，`audit` 列出的 Next 独有 UI 用例也可能沿用已删除的上游页面。通过 `git log --diff-filter=D <官方提交> -- <路径>` 查明删除和迁移记录，按真实入口重放。路由组已独立成页，隐藏的路由页只会收到尚未结束的读取。使用真实额度刷新验证卡片位置、编辑焦点与草稿。会话筛选要检查菜单首尾能否用鼠标选中。
-- 完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片、失败文件（`files`）和未产出单文件报告的测试（`noSummary`）。后者可能在载入脚本时就中断。再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
+- 完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片、失败文件（`files`）和未产出单文件报告的测试（`noSummary`）。后者可能在载入脚本时就中断。若整片未写出最终报告，`missingShards` 保留该编号。`interrupted` 按相同的源码、截图基准和取模清单，从 `inventory.json` 与 `events.jsonl` 列出已观察到的失败和未出摘要的文件。缺少最终校验的分片不能用于认定覆盖率。再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
 
 候选通过且远端 main 仍是其祖先时，获授权的发布者可做普通快进推送。推之前再确认 main 和候选 SHA。不要用 GitHub 的合并按钮、强推或重置替代快进。
 
