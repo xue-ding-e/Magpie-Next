@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { finished } from "node:stream/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { discoverInventory, selectShard, verifyReports, fileResults, executeTests, runCommand,
+import { discoverInventory, selectShard, verifyReports, shardFailures, fileResults, executeTests, runCommand,
   chooseBaseline, selectBaseline, baselineSnapshot, inputSnapshot, EXPECTED_FILES, SHARDS } from "./ui-test-shard.mjs";
 
 async function fixture(t, names = ["a", "b"]) {
@@ -104,6 +104,21 @@ test("selection rejects duplicate inventory, empty shard and out-of-range index"
   assert.throws(() => selectShard([files[0], files[0]], 0), /duplicate/);
   assert.throws(() => selectShard([files[0]], 3), /empty shard/);
   assert.throws(() => selectShard(files, SHARDS), /shard index/);
+});
+
+test("failure diagnostics identify files without certifying a partial run", () => {
+  const parts = reports();
+  parts[1].results[0].success = false;
+  parts[1].exitCode = 1;
+  parts[2].results = [];
+  parts[2].exitCode = 1;
+  parts.pop();
+  assert.deepEqual(shardFailures(parts, source, 4), {
+    sourceSHA: source, missingShards: [3],
+    failed: [{ shard: 1, files: [files[1]] }, { shard: 2, files: [] }],
+  });
+  assert.throws(() => verifyReports(parts, source, files.length, 4));
+  assert.deepEqual(shardFailures(reports(), source, 4).failed, []);
 });
 
 test("aggregate requires all four distinct shards", () => {

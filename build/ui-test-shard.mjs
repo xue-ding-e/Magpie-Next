@@ -214,6 +214,22 @@ export async function executeTests({ repo, selected, output, home = path.join(ou
   }
 }
 
+// Save the failed filenames even when incomplete reports prevent coverage
+// verification. Only verifyReports can certify a successful run.
+export function shardFailures(reports, sourceSHA, count) {
+  const missing = new Set(Array.from({ length: count }, (_, i) => i));
+  const failed = [];
+  for (const report of reports) {
+    if (report.sourceSHA !== sourceSHA) continue;
+    missing.delete(report.shardIndex);
+    const files = report.results.filter((r) => !r.success).map((r) => r.file);
+    if (report.exitCode || files.length || !report.inputsUnchanged || report.results.length !== report.selected.length) {
+      failed.push({ shard: report.shardIndex, files });
+    }
+  }
+  return { sourceSHA, missingShards: [...missing], failed };
+}
+
 export function verifyReports(reports, sourceSHA, expected = EXPECTED_FILES, count = SHARDS, baselineSHA) {
   assert.equal(reports.length, count, "missing shard report");
   const indices = new Set(), files = new Set();
@@ -297,6 +313,9 @@ async function main(argv) {
   if (o.verify) {
     const filenames = (await walk(path.resolve(o.verify))).filter((name) => path.basename(name) === "shard-result.json");
     const reports = await Promise.all(filenames.map(async (name) => JSON.parse(await fs.readFile(name, "utf8"))));
+    const failures = shardFailures(reports, o.sourceSHA, o.count);
+    await json(path.join(o.output, "diagnostics.json"), failures);
+    if (failures.failed.length || failures.missingShards.length) console.error(JSON.stringify(failures));
     const coverage = verifyReports(reports, o.sourceSHA, o.expected, o.count, o.baselineSHA);
     await json(path.join(o.output, "coverage.json"), coverage);
     console.log(JSON.stringify(coverage));

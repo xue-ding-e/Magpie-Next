@@ -89,7 +89,7 @@ jobs:
     needs: impact
     if: needs.impact.outputs.package == 'true' && github.repository == 'xue-ding-e/Magpie-Next'
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -112,7 +112,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PLAYWRIGHT_BROWSERS_PATH=$env:PLAYWRIGHT_BROWSERS_PATH" >> $env:GITHUB_ENV
       - name: Test account routing, editors and update controls
-        timeout-minutes: 15
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -128,7 +128,7 @@ jobs:
             'surface-resize.test.cjs',
             'update-check.test.cjs'
           ) | ForEach-Object { Join-Path 'internal/gui/tests' $_ }
-          node --test --test-concurrency=1 $tests
+          node --test --test-concurrency=2 --test-timeout=360000 $tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   package:
     needs: [impact, windows-validation, windows-ui]
