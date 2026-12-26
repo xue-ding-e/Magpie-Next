@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { finished } from "node:stream/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { discoverInventory, selectShard, verifyReports, shardFailures, fileResults, executeTests, runCommand,
+import { discoverInventory, selectShard, verifyReports, shardFailures, interruptedShards, fileResults, executeTests, runCommand,
   chooseBaseline, selectBaseline, baselineSnapshot, inputSnapshot, EXPECTED_FILES, SHARDS } from "./ui-test-shard.mjs";
 
 async function fixture(t, names = ["a", "b"]) {
@@ -89,6 +89,42 @@ test("current complete inventory has exactly one owner for every pinned test fil
   const combined = verifyReports(reports(inventory, SHARDS).reverse(), source, EXPECTED_FILES, SHARDS, pinned);
   assert.equal(combined.files, inventory.length);
   assert.equal(combined.shards, SHARDS);
+});
+
+test("the Actions matrix schedules each default shard exactly once", async () => {
+  const file = new URL("../.github/workflows/test-ui.yml", import.meta.url);
+  const workflow = await fs.readFile(file, "utf8");
+  const matrix = workflow.match(/^ +shard: (\[.*\])$/m);
+  assert(matrix, "missing UI matrix");
+  assert.deepEqual(JSON.parse(matrix[1]), Array.from({ length: SHARDS }, (_, i) => i));
+  assert.doesNotMatch(workflow, /--shard-count\b/, "workers and coverage use the same default");
+  assert.equal(SHARDS, 24);
+});
+
+test("interrupted shards keep partial diagnostics without replacing a missing report", async (t) => {
+  const root = await fixture(t);
+  const parts = reports();
+  const { inventory, selected, baseline } = parts[0];
+  const list = path.join(root, "inventory.json"), events = path.join(root, "events.jsonl");
+  const manifest = { sourceSHA: source, shardCount: 4, shardIndex: 0, inventory, selected, baseline };
+  await fs.writeFile(list, JSON.stringify(manifest));
+  const summary = (file, pass) => JSON.stringify({ type: "test:summary", data: {
+    entryFile: "D:\\work\\" + file.replaceAll("/", "\\"), success: pass,
+    counts: { tests: 1, passed: Number(pass), failed: Number(!pass), cancelled: 0 } } });
+  await fs.writeFile(events, [summary(selected[0], true), summary(selected[1], false),
+    summary(parts[1].selected[0], false), summary("elsewhere/8.test.cjs", false), '{"type":"test:sum'].join("\n"));
+  const rest = parts.slice(1);
+  const check = () => interruptedShards([list, events], [0], source, pinned, 4);
+  assert.deepEqual(await check(), [{ shard: 0, files: [selected[1]], noSummary: [selected[2]] }]);
+  assert.deepEqual(await interruptedShards([list], [0], source, pinned, 4),
+    [{ shard: 0, files: [], noSummary: selected }]);
+  assert.deepEqual(await interruptedShards([list, events], [], source, pinned, 4), []);
+  assert.deepEqual(await interruptedShards([list, events], [0], pinned, pinned, 4), []);
+  assert.deepEqual(await interruptedShards([list, events], [0], source, source, 4), []);
+  assert.deepEqual(shardFailures(rest, source, 4).missingShards, [0]);
+  assert.throws(() => verifyReports(rest, source, inventory.length, 4, pinned), /missing shard report/);
+  await fs.writeFile(list, JSON.stringify({ ...manifest, selected: parts[1].selected }));
+  assert.deepEqual(await check(), []);
 });
 
 test("inventory rejects a missing file and an otherwise unselected nested fixture", async (t) => {
@@ -183,6 +219,30 @@ test("a load error keeps the other files' summaries and names the missing one", 
   assert.deepEqual(shardFailures([report], source, 1).failed,
     [{ shard: 0, files: [selected[2]], noSummary: [selected[1]] }]);
   assert.match(await fs.readFile(path.join(root, "results/spec.log"), "utf8"), /load error sentinel/);
+});
+
+test("a worker retains Windows system paths and isolates user and provider settings", async (t) => {
+  const root = await fixture(t, ["paths"]);
+  const output = path.join(root, "output"), selected = ["internal/gui/tests/paths.test.cjs"];
+  const values = { SYSTEMDRIVE: process.env.SYSTEMDRIVE || "C:", PROGRAMDATA: process.env.PROGRAMDATA || path.join(root, "common"),
+    MAGPIE_TEST_PRIVATE: "parent only" };
+  for (const [key, value] of Object.entries(values)) {
+    const before = process.env[key];
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+    process.env[key] = value;
+  }
+  await fs.writeFile(path.join(root, selected[0]), [
+    'const assert = require("node:assert/strict");',
+    'require("node:test")("isolated paths", () => {',
+    '  assert.equal(process.env.SYSTEMDRIVE, ' + JSON.stringify(values.SYSTEMDRIVE) + ');',
+    '  assert.equal(process.env.PROGRAMDATA, ' + JSON.stringify(values.PROGRAMDATA) + ');',
+    '  assert.equal(process.env.USERPROFILE, ' + JSON.stringify(path.join(output, "home")) + ');',
+    '  assert.equal(process.env.MAGPIE_TEST_PRIVATE, undefined);',
+    '});',
+  ].join("\n"));
+  const run = await executeTests({ repo: root, output, selected });
+  assert.equal(run.exitCode, 0, await fs.readFile(path.join(output, "spec.log"), "utf8"));
+  assert.equal(run.results[0].success, true);
 });
 
 test("native child exit code is preserved instead of turning failure green", async (t) => {

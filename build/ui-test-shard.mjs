@@ -11,7 +11,9 @@ import { finished } from "node:stream/promises";
 
 const SELF = fileURLToPath(import.meta.url);
 export const EXPECTED_FILES = JSON.parse(readFileSync(new URL("./next-upstream.json", import.meta.url), "utf8")).ui_tests;
-export const SHARDS = 12;
+// At 2,639 files two of the old 12 shards hit the 165 minute step limit.
+// Split each modulo sequence in two. Keep both browsers and the same concurrency.
+export const SHARDS = 24;
 const slash = (value) => value.split(path.sep).join("/");
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const json = (filename, value) => fs.writeFile(filename, JSON.stringify(value, null, 2) + "\n");
@@ -133,7 +135,10 @@ export async function inputSnapshot(repo, baseline) {
 
 function childEnvironment(repo, home) {
   // Do not inherit preview/provider credentials, browser filters or NODE_OPTIONS.
-  const allowed = new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "PLAYWRIGHT_BROWSERS_PATH"]);
+  // Without the system paths Windows can create a literal %SystemDrive%
+  // cache under the checkout. Keep all user and temporary paths private.
+  const allowed = new Set(["SYSTEMROOT", "SYSTEMDRIVE", "PROGRAMDATA", "WINDIR", "COMSPEC", "PATH",
+    "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "PLAYWRIGHT_BROWSERS_PATH"]);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.has(key.toUpperCase())));
   Object.assign(env, { NODE_PATH: path.join(repo, ".github/ui-preview/node_modules"),
     CI: "1", NO_COLOR: "1", HOME: home, USERPROFILE: home,
@@ -164,6 +169,10 @@ export default async function* fileEvents(events) {
   }
 }
 
+function filePassed({ success, counts }) {
+  return success === true && counts.tests > 0 && counts.passed > 0 && counts.failed === 0 && counts.cancelled === 0;
+}
+
 export async function fileResults(repo, selected, eventFile) {
   const found = new Map();
   const lines = readline.createInterface({ input: createReadStream(eventFile), crlfDelay: Infinity });
@@ -177,7 +186,7 @@ export async function fileResults(repo, selected, eventFile) {
     assert(!found.has(relative), `duplicate file summary: ${relative}`);
     const counts = event.data.counts;
     assert(counts && Number.isInteger(counts.tests), "missing file test counts");
-    found.set(relative, { file: relative, counts, success: event.data.success === true && counts.tests > 0 && counts.passed > 0 && counts.failed === 0 && counts.cancelled === 0 });
+    found.set(relative, { file: relative, counts, success: filePassed(event.data) });
   }
   // A module that throws during loading has no test:summary. Keep the
   // other files' evidence and name each missing file, but fail the shard.
@@ -237,6 +246,45 @@ export function shardFailures(reports, sourceSHA, count) {
     }
   }
   return { sourceSHA, missingShards: [...missing], failed };
+}
+
+// A killed worker can leave the selection and a prefix of the event log,
+// without a final input seal. Show what ran for follow-up. None of these
+// entries are shard reports and verifyReports still rejects the missing ones.
+export async function interruptedShards(paths, missing, sourceSHA, baselineSHA, count) {
+  const partial = [];
+  for (const list of paths.filter((name) => path.basename(name) === "inventory.json")) {
+    let part;
+    try {
+      part = JSON.parse(await fs.readFile(list, "utf8"));
+      if (part.sourceSHA !== sourceSHA || part.baseline?.baselineSHA !== baselineSHA ||
+          part.shardCount !== count || !missing.includes(part.shardIndex)) continue;
+      assert.deepEqual(part.selected, selectShard(part.inventory, part.shardIndex, count));
+    } catch {
+      continue; // the worker may have stopped during the inventory write
+    }
+    const wanted = new Set(part.selected), missingFiles = new Set(part.selected), failed = new Set();
+    const events = path.join(path.dirname(list), "events.jsonl");
+    if (paths.includes(events)) {
+      const lines = readline.createInterface({ input: createReadStream(events), crlfDelay: Infinity });
+      for await (const line of lines) {
+        let event;
+        try { event = JSON.parse(line); } catch { continue; } // a final line can be cut short
+        if (event?.type !== "test:summary") continue;
+        const data = event.data, name = data?.file || data?.entryFile;
+        if (typeof name !== "string") continue;
+        // The Windows runner wrote an absolute name. The aggregate runs on Linux.
+        const file = "internal/gui/tests/" + path.win32.basename(name);
+        const normalized = name.replaceAll("\\", "/");
+        if (normalized !== file && !normalized.endsWith("/" + file)) continue;
+        if (!wanted.has(file) || !Number.isInteger(data.counts?.tests)) continue;
+        missingFiles.delete(file);
+        if (!filePassed(data)) failed.add(file);
+      }
+    }
+    partial.push({ shard: part.shardIndex, files: [...failed], noSummary: [...missingFiles] });
+  }
+  return partial.sort((a, b) => a.shard - b.shard);
 }
 
 export function verifyReports(reports, sourceSHA, expected = EXPECTED_FILES, count = SHARDS, baselineSHA) {
@@ -320,9 +368,13 @@ async function main(argv) {
     return 0;
   }
   if (o.verify) {
-    const filenames = (await walk(path.resolve(o.verify))).filter((name) => path.basename(name) === "shard-result.json");
+    const paths = await walk(path.resolve(o.verify));
+    const filenames = paths.filter((name) => path.basename(name) === "shard-result.json");
     const reports = await Promise.all(filenames.map(async (name) => JSON.parse(await fs.readFile(name, "utf8"))));
     const failures = shardFailures(reports, o.sourceSHA, o.count);
+    if (failures.missingShards.length) {
+      failures.interrupted = await interruptedShards(paths, failures.missingShards, o.sourceSHA, o.baselineSHA, o.count);
+    }
     await json(path.join(o.output, "diagnostics.json"), failures);
     if (failures.failed.length || failures.missingShards.length) console.error(JSON.stringify(failures));
     const coverage = verifyReports(reports, o.sourceSHA, o.expected, o.count, o.baselineSHA);
