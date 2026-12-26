@@ -163,7 +163,7 @@ Go 版本以候选 `go.mod` 为准，完整 UI 工作流固定 Node 26.13.0，�
 
 用户指定内网打包机时，可按 `lan-cicd` 与 `xenterm` 核实直连目标，准备已固定的工具链、公开模块和镜像，再由禁网、限额的隔离环境进行 Linux 验证。只传已审查的提交和构建输入。核对归档、产物及传输后的哈希。Windows 原生验证与发布仍走 GitHub Actions。
 
-测试前记录源码 SHA 和树，使用临时 HOME、配置和状态目录。Windows 同时隔离 USERPROFILE、APPDATA、LOCALAPPDATA 和 TEMP。Go 缓存路径先通过 go env 取得再注入测试进程。带真实桌面焦点、遮挡或 WebView2 重启的测试需要对应环境，记录它实际执行的子用例及结果。
+测试前记录源码 SHA 和树，使用临时 HOME、配置和状态目录。Windows 同时隔离 USERPROFILE、APPDATA、LOCALAPPDATA 和 TEMP。Go 缓存路径先通过 `go env` 取得再注入测试进程。Windows 上用同一个私有目录设置 `TEMP`、`TMP` 和 `GOTMPDIR`，否则 `t.TempDir` 可能落在更新测试认可的临时目录之外。需要切换 Go 小版本时，核对 `go env GOROOT GOVERSION` 及实际编译器，避免从旧环境继承 `GOROOT`。带真实桌面焦点、遮挡或 WebView2 重启的测试需要对应环境，记录它实际执行的子用例及结果。
 
 | 代理当前环境 | 本机做的事 |
 | --- | --- |
@@ -253,7 +253,8 @@ gh run watch "$RUN_ID" -R "$NEXT_REPO" --exit-status
 - `impact` 核对输入的 `expected_sha` 与运行的源码 SHA，从该提交的 `build/next-upstream.json` 读取官方标签，去掉 `v` 得到打包版本前缀。手动派发总会进入验证打包。
 - `windows-validation` 调用 `test.yml` 的 Windows 原生 Go 检查，`windows-ui` 运行覆盖账号设置、路由、词库和更新界面的 8 个文件，使用 Chromium 和 WebKit。完整 UI 清单由独立的 `test-ui.yml` 核验。
 - `package` 校验 Next 原生更新和发布契约，构建 Windows x64 桌面程序及 CLI，上传同一 SHA 的制品。
-- 失败时取对应运行的日志。完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片和失败文件，再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
+- Linux、macOS 与主线全量 UI 分片独立报告。先取失败 job 的具体日志，检查同一原因是否也影响候选。升级拆分后的脚本时，对照 `docs/translating.md` 补齐各语言词典和占位符，执行 `test.yml` 的无浏览器检查。新版本保留本机暂停脱敏、重置优先及账号编辑器，专用测试验证读回和取消。
+- 失败时取对应运行的日志。完整 UI 失败先取该次 `test-ui.yml` 汇总制品的 `diagnostics.json` 查缺失分片、失败文件（`files`）和未产出单文件报告的测试（`noSummary`）。后者可能在载入脚本时就中断。再取各分片的 `spec.log` 和 `shard-result.json`，保留原断言、文件清单、SHA-256 和来源检查，在修复后的 SHA 上重验。
 
 候选通过且远端 main 仍是其祖先时，获授权的发布者可做普通快进推送。推之前再确认 main 和候选 SHA。不要用 GitHub 的合并按钮、强推或重置替代快进。
 

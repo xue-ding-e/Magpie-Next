@@ -31,7 +31,8 @@ description: 在 xue-ding-e/Magpie-Next 跟踪 yetone/magpie 源码。用户说�
 ## 验证和交付
 
 - 在候选提交上执行 `python -I -B -X utf8 build/next-upstream.py audit --tag v0.1.N`。它核对 Git 中的官方来源、递归 UI 清单、意外缺失文件和 Next 引入的空白错误。检查上游样本自身的空白时，先用 blob 验明来源，保留完整 SSE 分隔行和生成物。只有已复核的两个 Amp 启动脚本允许缺失，内容变化需重审。
-- 人工候选也要按最近公开 Release 运行手册中的打包影响预检。识别所有新增路径和模式，补准入测试。`publish=false` 的验证不能证明主线的自动发布分类会通过。遇到 UI 分片失败，取同一 SHA 的 `diagnostics.json` 和各片 `spec.log`，保留所有断言。
+- 人工候选也要按最近公开 Release 运行手册中的打包影响预检。识别所有新增路径和模式，补准入测试。`publish=false` 的验证不能证明主线的自动发布分类会通过。遇到 UI 分片失败，取同一 SHA 的 `diagnostics.json` 和各片 `spec.log`。分别看 `files` 中的断言失败和 `noSummary` 中的加载失败，文件缺报或分片不全时保持失败。先核对测试使用的模块、函数签名、状态接口和桌面事件注册是否与发布程序一致，保留所有断言。
+- 先对齐候选要求的 Go 工具链和缓存，Windows 令 `TEMP`、`TMP`、`GOTMPDIR` 指向同一个私有临时目录。重放更新夹具时，出现真实发布版本或公网请求就检查隔离配置并修正。检查上游拆出的页面模块及新增语言，运行词典完整性、导航超时和双浏览器用例。Windows 包验证与独立平台、全量 UI 分片分别报告。
 - 用户指定的内网机可按本机 `lan-cicd` 与 `xenterm` 技能补充 Linux 验证，联网准备工具和公开依赖后用隔离作业验证。仓库不记录私人连接配置。正式 Windows 验证和发布仍交给 Actions。
 
-按手册第 3 至 5 节隔离本机验证。同步工具改动跑 `python -I -B -X utf8 build/next-upstream_test.py` 和 `python -I -B -X utf8 build/next-package-impact_test.py`。候选保持单父历史。获授权的自动集成走 GitHub 的 `integrate`，人工候选走 `codex/` 分支的 Windows 验证，绑定 `publish=false` 和完整 `expected_sha`。验证后回读远端 main，父提交变化时保留已解结果，在新父上重建并复验。只普通快进。报告固定范围、冲突及处理、验证、交付状态和未完成项。需要正式发布时核对版本、指向、两份程序与校验值、更新源和实际发布状态。
+按手册第 3 至 5 节隔离本机验证。同步工具改动跑 `python -I -B -X utf8 build/next-upstream_test.py` 和 `python -I -B -X utf8 build/next-package-impact_test.py`。候选保持单父历史。获授权的自动集成走 GitHub 的 `integrate`，人工候选走 `codex/` 分支的 Windows 验证，绑定 `publish=false` 和完整 `expected_sha`。验证后回读远端 main，父提交变化时保留已解结果，在新父上重建并复验。只普通快进。保留已发布的本地提交顺序，上一批正式版验收后再发布下一批。报告固定范围、冲突及处理、验证、交付状态和未完成项。需要正式发布时核对版本、指向、两份程序与校验值、更新源和实际发布状态。
