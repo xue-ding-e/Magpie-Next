@@ -13,9 +13,9 @@ import (
 // resetPriorityOrder gives the chosen strategy only the preferred candidates
 // first, so rotations and weights share requests within that pool. Ordinary
 // routes remain behind it for failover. A missing strategy keeps listed order.
-func resetPriorityOrder(p provider.Provider, st routes.Strategy, cs []candidate, seats []routes.Seat, wg weighing) []int {
+func resetPriorityOrder(p provider.Provider, poolID string, st routes.Strategy, cs []candidate, seats []routes.Seat, wg weighing) []int {
 	if p.ResetPriority == nil || p.ResetPriority.Hours <= 0 {
-		return routes.Apply(st, p.ID, seats)
+		return routes.Apply(st, poolID, seats)
 	}
 	var preferred, ordinary []int
 	for i, c := range cs {
@@ -40,7 +40,7 @@ func resetPriorityOrder(p provider.Provider, st routes.Strategy, cs []candidate,
 		return out
 	}
 	if len(preferred) == 0 {
-		return order(p.ID, ordinary)
+		return order(poolID, ordinary)
 	}
 	if p.ResetPriority.Order == "soonest" {
 		sort.SliceStable(preferred, func(i, j int) bool {
@@ -55,7 +55,7 @@ func resetPriorityOrder(p provider.Provider, st routes.Strategy, cs []candidate,
 			for end < len(preferred) && wg.lefts[cs[preferred[end]].allowanceKey()].reset.Equal(at) {
 				end++
 			}
-			pool := p.ID
+			pool := poolID
 			if group > 0 {
 				pool += "/reset-after/" + strconv.Itoa(group)
 			}
@@ -64,9 +64,9 @@ func resetPriorityOrder(p provider.Provider, st routes.Strategy, cs []candidate,
 		}
 		preferred = ranked
 	} else {
-		preferred = order(p.ID, preferred)
+		preferred = order(poolID, preferred)
 	}
-	return append(preferred, order(p.ID+"/reset-fallback", ordinary)...)
+	return append(preferred, order(poolID+"/reset-fallback", ordinary)...)
 }
 
 // resetPriorityBehind keeps automatic affinity and session spreading inside

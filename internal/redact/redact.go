@@ -1642,6 +1642,11 @@ func (r rule) takes(s string, a, b int, ok func(string) bool) bool {
 // value o allows is left as it is, and one of a kind o warns of is left
 // and told. o.Seen, where set, is told of each.
 //
+// Where one of two overlapping values is the user's own (a rule or a
+// word of theirs), what the other has past it is masked still, as a
+// value of its own (pastUsers): the user's rule adds to what is masked
+// and never stops magpie's from masking.
+//
 // The user's Masked words win over Never mask: a value on both lists is
 // masked, and so is a word inside a value Never mask lets go, since of
 // two things the user asked for the one that keeps the value from the
@@ -1693,8 +1698,16 @@ func apply(s string, found []span, put func(kind, v string) string, o Options) (
 		}
 		return text
 	}
+	nextBy := "" // the finder of the value that ends at next
 	for _, f := range found {
-		if f.start < next || f.start < kept && f.by != ByWord {
+		if f.start < next {
+			a, ok := pastUsers(s, f, next, nextBy)
+			if !ok {
+				continue
+			}
+			f.start = a
+		}
+		if f.start < kept && f.by != ByWord {
 			continue
 		}
 		v := s[f.start:f.end]
@@ -1718,11 +1731,11 @@ func apply(s string, found []span, put func(kind, v string) string, o Options) (
 				replacement, masked := apply(v, pieces, put, sub)
 				b.WriteString(s[last:f.start])
 				b.WriteString(strconv.Quote(replacement))
-				last, next, n = f.end, f.end, n+masked
+				last, next, nextBy, n = f.end, f.end, f.by, n+masked
 				continue
 			}
 		}
-		next = f.end
+		next, nextBy = f.end, f.by
 		act := o.Actions[f.kind]
 		if act != Warn && act != Block {
 			act = ""
@@ -1753,6 +1766,30 @@ func apply(s string, found []span, put func(kind, v string) string, o Options) (
 	}
 	b.WriteString(s[last:])
 	return b.String(), n
+}
+
+// pastUsers is where the part of f, a value that starts before next, the
+// end of the value masked before it (found by winner), starts past that
+// value, with the separators there (/ . : and spaces) left out; false
+// when there is no such part of minCustomLen bytes or more, or neither
+// value is the user's own and f is not a known value. A user's rule for a
+// domain took "aaa.com.cn" out of https://aaa.com.cn/2dP9…vud/, and the
+// token another finder had from "cn/" on went as written, while with no
+// rule for the domain it was masked (LisonFan, #8552). A known value was
+// masked whole before, so none of it goes as written for starting in
+// another: the domain is known too once the rule has masked it, and stays
+// known with the rule taken out. Between magpie's other finders the first
+// and longest wins, as before.
+func pastUsers(s string, f span, next int, winner string) (int, bool) {
+	users := func(by string) bool { return by == ByYours || by == ByWord }
+	if f.end <= next || !users(f.by) && !users(winner) && f.by != ByKnown {
+		return 0, false
+	}
+	a := next
+	for a < f.end && s[a] < utf8.RuneSelf && !wordByte(s[a]) {
+		a++
+	}
+	return a, f.end-a >= minCustomLen
 }
 
 // allows says the user lets v, found as kind, go as written
@@ -1848,13 +1885,17 @@ var (
 // braces, or changes the case. Any of those is put back too when what is
 // left names a placeholder this magpie made: its kind and the 8 of its
 // hash, which no other text has by chance (shensmart on Discord).
-func Restore(s string, escaped bool) string { return restore(s, escaped, nil) }
+func Restore(s string, escaped bool) string { return restore(s, escaped, nil, nil) }
 
 // restore is Restore, counting in put, when it isn't nil, each
-// placeholder it put a value back for.
-func restore(s string, escaped bool, put map[string]int) string {
+// placeholder it put a value back for, and in unresolved each placeholder
+// it no longer has a value for.
+func restore(s string, escaped bool, put map[string]int, unresolved *int) string {
 	mu.RLock()
 	defer mu.RUnlock()
+	if unresolved != nil {
+		*unresolved += unresolvedIn(s)
+	}
 	if len(values) == 0 {
 		return s
 	}
@@ -1902,6 +1943,22 @@ func restore(s string, escaped bool, put map[string]int) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// unresolvedIn counts placeholders in s that values has no value for.
+// A canonical placeholder is enough to know magpie made one: its kind and
+// eight-letter hash are not ordinary text (canonical).
+func unresolvedIn(s string) int {
+	if !strings.Contains(s, "{{") || !strings.Contains(s, "_") {
+		return 0
+	}
+	n := 0
+	for _, p := range placeholderRe.FindAllString(s, -1) {
+		if _, ok := values[p]; !ok {
+			n++
+		}
+	}
+	return n
 }
 
 // canonical is the placeholder Mask wrote for body, whatever its case.

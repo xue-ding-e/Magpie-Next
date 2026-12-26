@@ -13,7 +13,18 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
-const { provPrefsProviders, openProvPrefs, watchSettingsReads, settingsDrawn } = require("./reader.cjs");
+const { provPrefsProviders, openProvPrefs, watchSettingsReads, settingsDrawn, recordNavigationErrors } = require("./reader.cjs");
+// overName: each shown row of the editor whose control lies over its
+// name. Each control stands beside its name: at 420, Warm up on reset's
+// switch, "Weekly and 5-hour" kept on one line, ran past its column and
+// over its name in en and de.
+const overName = (page) => page.evaluate(() => [...document.querySelectorAll(".editor .prov-prefs .row.pref")].filter((r) => r.offsetParent).flatMap((r) => {
+  const n = r.querySelector(":scope > .who > .name")?.getBoundingClientRect();
+  if (!n) return [];
+  return [...r.children].filter((c) => !c.classList.contains("who")).map((c) => [c, c.getBoundingClientRect()])
+    .filter(([, p]) => p.width && p.left < n.right - 0.5 && p.top < n.bottom - 0.5 && p.bottom > n.top + 0.5)
+    .map(([c, p]) => `${c.id || c.className}: the name to ${n.right.toFixed(1)}, the control from ${p.left.toFixed(1)}`);
+}));
 
 const assets = path.resolve(__dirname, "../assets");
 
@@ -59,12 +70,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
         const errors = [], posted = [];
-        page.on("pageerror", (e) => {
-          // a goto cuts off a fetch in flight, and WebKit reports it "due to
-          // access control checks" (#1350): not this test's
-          if (engine === "webkit" && /due to access control checks/.test(e.message)) return;
-          errors.push(e.message);
-        });
+        recordNavigationErrors(page, engine, errors);
         await page.route("**/*", serve(lang, posted));
 
         await openProvPrefs(page, "codex");
@@ -78,6 +84,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await box.locator("#claudeWarmList, #wbList, .ci-plugin").count(), 0, "only Codex's own");
         const fits = await box.evaluateAll((bs) => bs.filter((b) => b.offsetParent).every((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth; }));
         assert.equal(fits, true, "each field fits the window");
+        assert.deepEqual(await overName(page), [], "Codex's controls lie over their names");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll");
         if (process.env.ARTIFACT_DIR) await page.locator(".editor").first().screenshot({ path: path.join(process.env.ARTIFACT_DIR, `provider-prefs-${engine}-${width}-${lang}-codex.png`) });
         // written from the editor as from Settings
@@ -90,6 +97,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForFunction(() => document.querySelector(".editor .prov-prefs #warmSegs .opt.on") === document.querySelectorAll(".editor .prov-prefs #warmSegs .opt")[2]);
 
         await openProvPrefs(page, "claude");
+        await box.locator("#claudeWarmSegs .opt").first().waitFor();
+        assert.deepEqual(await overName(page), [], "Claude's controls lie over their names");
         assert.equal(await box.locator("#claudeWarmList").count(), 1, "Claude's warm-up");
         assert(await box.locator("#claudeRunList #claudeLeanRow").isVisible(), "Claude's short system prompt");
         assert(await box.locator("#claudeRunList #claudeExtraRow").isVisible(), "Claude's extra usage");

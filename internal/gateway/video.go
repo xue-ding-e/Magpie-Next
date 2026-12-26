@@ -171,13 +171,17 @@ func customVideomakersOf(p provider.Provider, avail func() []catalog.Model) []ca
 		}
 	}
 	// those the user said make videos, whatever the list says, and none
-	// they said draws (shen-joe, #1399: a relay whose /models marks none)
+	// they said draws or speaks (shen-joe, #1399: a relay whose /models
+	// marks none)
 	for _, id := range p.KindModels(provider.KindVideo) {
 		if !slices.ContainsFunc(out, func(m catalog.Model) bool { return m.ID == id }) {
 			out = append(out, kindModel(p, id))
 		}
 	}
-	return slices.DeleteFunc(out, func(m catalog.Model) bool { return p.ModelKind(m.ID) == provider.KindImage })
+	return slices.DeleteFunc(out, func(m catalog.Model) bool {
+		k := p.ModelKind(m.ID)
+		return k != "" && k != provider.KindVideo
+	})
 }
 
 // videoBase is the root of the OpenAI-shaped videos API of another magpie
@@ -342,7 +346,7 @@ func AutoVideomaker() string {
 func autoVideomaker(held string) string {
 	if held != "" {
 		if p, err := provider.Find(held); err == nil && p.On() && !p.DecideOnly() && !filmsWorkBuddy(*p) {
-			if ms := OfferedVideomakers(*p); len(ms) > 0 {
+			if ms := autoVideomakers(*p); len(ms) > 0 {
 				return p.ID + "/" + ms[0].ID
 			}
 		}
@@ -354,7 +358,7 @@ func autoVideomaker(held string) string {
 			// only with its model picked or named, as it draws
 			continue
 		}
-		if ms := OfferedVideomakers(p); len(ms) > 0 {
+		if ms := autoVideomakers(p); len(ms) > 0 {
 			if filmsMiniMax(p) {
 				if paid == "" {
 					paid = p.ID + "/" + ms[0].ID
@@ -365,6 +369,17 @@ func autoVideomaker(held string) string {
 		}
 	}
 	return paid
+}
+
+// autoVideomakers are p's OfferedVideomakers Automatic may pick: none
+// another magpie said its own Automatic never picks (a WorkBuddy plan's
+// there).
+func autoVideomakers(p provider.Provider) []catalog.Model {
+	ms := OfferedVideomakers(p)
+	if !slices.ContainsFunc(ms, func(m catalog.Model) bool { return m.PickedOnly }) {
+		return ms
+	}
+	return slices.DeleteFunc(slices.Clone(ms), func(m catalog.Model) bool { return m.PickedOnly })
 }
 
 // bareVideomaker is the provider that makes videos with model named without
@@ -1160,6 +1175,12 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	keyWho, keyHeld := keyHolds(r)
 	if named && (isGroup && !groupGiven(r, keyWho, keyHeld, g, ms) || keyHeld && !isGroup && !modelAllowed(keyWho, p, model)) {
+		// a group's limit spent is its image (video) members', which a
+		// chat's FindGroup leaves out (provider.MakesOnly)
+		if isGroup && !groupBarred(keyWho, g) {
+			fail(keyGroupRefusal(w, keyWho, f.Model, ms))
+			return
+		}
 		fail(keyModelRefusal(w, keyWho, f.Model))
 		return
 	}
@@ -1173,7 +1194,7 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	tries := []provider.Member{{Provider: p, Model: model}}
 	if isGroup {
 		var paused []provider.Paused
-		if ms, paused = provider.PausedOut(g.Live(), ms, agentOf(r), "", ruleClock()); len(ms) == 0 && len(paused) > 0 {
+		if ms, paused = provider.PausedOut(g.Live(), ms, ruleAgentOf(r), "", ruleClock()); len(ms) == 0 && len(paused) > 0 {
 			fail(503, pausedError(f.Model, paused))
 			return
 		}
@@ -1230,6 +1251,7 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	side := s.beginSide(r, start, call.Model, p.ID, grp)
 	masked, noted := noteMaskedUntil(r, "video", hits, sent, side.id(), cmp.Or(call.Provider, p.ID), call.Model)
+	noteRulesAlone(r, hits)
 	side.masked(masked)
 	defer func() { noted(call.Provider, model) }()
 	if n > 0 && f.Prompt == prompt { // the prompt's mask wraps w already
@@ -1299,12 +1321,16 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(call)
 	if remote {
-		obj, _ := asOurs(b, p, remoteVideoID(p, theirs, start))
+		ours := remoteVideoID(p, theirs, start)
+		keepVideoModel(ours, model)
+		obj, _ := asOurs(b, p, ours)
 		writeJSON(w, 200, obj)
 		return
 	}
 	if custom {
-		obj, _ := asOurs(b, p, customVideoID(p, theirs, start))
+		ours := customVideoID(p, theirs, start)
+		keepVideoModel(ours, model)
+		obj, _ := asOurs(b, p, ours)
 		if _, ok := obj["model"]; !ok {
 			obj["model"] = p.ID + "/" + model
 		}
@@ -1315,6 +1341,7 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	if onKey {
 		id = strings.TrimSuffix(id, "."+signer(p)) + "." + keyMark(p)
 	}
+	keepVideoModel(id, model)
 	writeJSON(w, 200, videoObject(id, p.ID+"/"+model, start, videoState{}, f))
 }
 
@@ -1576,6 +1603,8 @@ func (s *Server) videosGet(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := drawWithin(r.Context(), videoTimeout)
 	defer cancel()
+	// asked after through the proxy its model's start went through
+	ctx = provider.WithModel(ctx, p.ID, videoModelOf(id))
 	var heard heardHeaders
 	var said time.Duration
 	ctx = withWaitSink(withReplySink(ctx, p.ID, heard.put), &said)
@@ -1637,6 +1666,8 @@ func (s *Server) videosContent(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := drawWithin(r.Context(), videoTimeout)
 	defer cancel()
+	// its bytes fetched through the proxy its model's start went through
+	ctx = provider.WithModel(ctx, p.ID, videoModelOf(id))
 	var heard heardHeaders
 	ctx = withReplySink(ctx, p.ID, heard.put)
 	if filmsOpenAI(p) {
@@ -1683,7 +1714,7 @@ func (s *Server) videosContent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, provider.Chat, 502, p.Name+" made the video but gave no URL for it")
 		return
 	}
-	req, err := http.NewRequestWithContext(p.Via(ctx), http.MethodGet, st.Video.URL, nil)
+	req, err := http.NewRequestWithContext(p.Via(provider.WithModel(ctx, p.ID, cmp.Or(videoModelOf(id), st.Model))), http.MethodGet, st.Video.URL, nil)
 	if err != nil {
 		writeError(w, provider.Chat, 502, err.Error())
 		return
@@ -1745,6 +1776,10 @@ func (s *Server) remoteVideoContent(ctx context.Context, w http.ResponseWriter, 
 		req.Header.Set("User-Agent", "magpie/"+Version)
 		passOnCaller(ctx, req)
 		passOnUA(req, callerUA(ctx))
+		if err := passOnHold(ctx, req, p); err != nil {
+			writeError(w, provider.Chat, http.StatusForbidden, err.Error())
+			return
+		}
 	}
 	if err := p.Sign(ctx, req, provider.Chat, nil); err != nil {
 		writeError(w, provider.Chat, 502, err.Error())

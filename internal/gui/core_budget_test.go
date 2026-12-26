@@ -18,9 +18,8 @@ import (
 // history. Comments aren't counted, so they are never what pays for a
 // change (#5918).
 const (
-	appScriptBudget = 1_092_376 // app.js follows the pinned upstream budget
-	// Next's lazy editors and shared resize handle have the same 6,400-byte allowance.
-	coreScriptBudget = 1_286_161 + 6_400
+	appScriptBudget  = 1_053_343         // app.js alone
+	coreScriptBudget = 1_248_206 + 6_400 // includes Next's shared resize handle and lazy editor loaders
 )
 
 // codeBytes is how many bytes of b are code: its blank lines, its lines

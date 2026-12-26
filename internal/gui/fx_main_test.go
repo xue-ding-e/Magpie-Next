@@ -27,6 +27,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(webMemoryChild())
 	}
+	// started by TestStateWriteGrowsNoBufferItsSize before TestMain's setup
+	if os.Getenv(stateWriteAllocEnv) != "" {
+		os.Exit(stateWriteAllocChild())
+	}
 
 	notesURL := "http://notes.invalid/"
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -37,6 +41,9 @@ func TestMain(m *testing.M) {
 		notesURL = "http://" + addr + "/"
 	}
 	testenv.NoTestLog() // #8401
+	// a run in a container (CI's Go in Docker) is not a magpie in one: the
+	// tests of gateway mode say when they are
+	containerKept = func() bool { return false }
 	os.Exit(testenv.RunIn(m, func(string) {
 		testenv.Offline()
 		// Set this after isolation clears inherited agent variables, so

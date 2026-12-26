@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/sessions"
+	"github.com/yetone/magpie/internal/testenv"
 	"github.com/yetone/magpie/internal/usage"
 )
 
@@ -164,19 +165,23 @@ func TestSessionsListMakesOnlyTheGatewayRowsItShows(t *testing.T) {
 	}
 
 	// a session grows, as one being worked in does
+	// Check the number of rows visited and built on each of five polls.
+	testenv.CompactEnv(t)
 	id := "00000002-1111-2222-3333-444444444444"
 	p := filepath.Join(proj, id+".jsonl")
-	grown := time.Now().Add(-time.Second).Truncate(time.Second)
-	fh, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fh.WriteString(line(id, grown, "more"))
-	fh.Close()
-	os.Chtimes(p, grown, grown)
-	got = ask("/api/sessions?limit=20")
-	same("after a session grew", got, want(20))
-	if got[0].ID != id || !got[0].Last.Equal(grown) {
-		t.Fatalf("the grown session isn't first at %v: %+v", grown, got[0])
+	for round := range 5 {
+		grown := time.Now().Add(-time.Second).Truncate(time.Second)
+		fh, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fh.WriteString(line(id, grown, fmt.Sprint("more", round)))
+		fh.Close()
+		os.Chtimes(p, grown, grown)
+		got = ask("/api/sessions?limit=20")
+		same(fmt.Sprint("after a session grew, round ", round), got, want(20))
+		if got[0].ID != id || !got[0].Last.Equal(grown) {
+			t.Fatalf("round %d: the grown session isn't first at %v: %+v", round, grown, got[0])
+		}
 	}
 }

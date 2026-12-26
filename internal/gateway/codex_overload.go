@@ -67,7 +67,7 @@ func codexOverloadWait(c candidate, status int, h http.Header, body []byte, now 
 }
 
 func timedCodexOverload(c candidate, r Rest) bool {
-	return c.p.Account != nil && c.p.Account.Agent == "codex" && r.Model != "" && r.Why == failOther && r.By == "retry-after" && vendorOverloaded(r.Status, []byte(r.Error))
+	return c.p.Account != nil && c.p.Account.Agent == "codex" && r.Model != "" && r.Why == failOther && r.codexWait && overloadRested(r)
 }
 
 func codexOverloadRest(c candidate) (Rest, bool) {

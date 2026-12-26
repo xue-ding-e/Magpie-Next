@@ -31,7 +31,7 @@ func TestRoutedCodexRefusalIsDiagnosedBeforeNormalization(t *testing.T) {
 	s := New()
 	p := provider.Provider{ID: "codex-fixture", Name: "Codex fixture", Key: "synthetic-key", Responses: up.URL,
 		Account: &provider.Account{Agent: "codex"}}
-	res, err := s.forward(context.Background(), p, provider.Responses, "/responses", []byte(input), nil)
+	res, err := s.forward(context.Background(), p, provider.Responses, modelOf([]byte(input)), "/responses", []byte(input), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

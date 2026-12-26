@@ -30,7 +30,16 @@ func TestResetPriorityTiesAndSink(t *testing.T) {
 	}
 	var got string
 	for range 6 {
-		got += route(p, cs, "m", provider.Chat)[0].p.Key
+		// The editor may preview the pool between turns. Neither the
+		// earliest-reset round nor a fallback round may move.
+		preview, _ := weighAs(p, cs, "m", provider.Chat, true)
+		actual := route(p, cs, "m", provider.Chat)
+		for i, c := range actual {
+			if preview[i].p.Key != c.p.Key {
+				t.Fatalf("preview moved reset queue at %d: showed %s, used %s", i, preview[i].p.Key, c.p.Key)
+			}
+		}
+		got += actual[0].p.Key
 	}
 	if got != "bcbcbc" {
 		t.Fatalf("equal earliest resets did not rotate as their own pool: %s", got)

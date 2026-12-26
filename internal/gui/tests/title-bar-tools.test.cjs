@@ -15,6 +15,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { recordNavigationErrors } = require("./reader.cjs");
 
 const assets = path.resolve(process.env.MAGPIE_GUI_ASSETS || path.join(__dirname, "../assets"));
 const HOME = "/Users/tester";
@@ -94,7 +95,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const page = await context.newPage();
           page.setDefaultTimeout(5000);
           page.setDefaultNavigationTimeout(60000);
-          page.on("pageerror", (e) => errors.push(`${width}px ${p.name}: ${e.stack}`));
+          recordNavigationErrors(page, engine, errors, (e) => errors.push(`${width}px ${p.name}: ${e.stack}`));
           await page.route("**/*", serve(lang));
           await page.addInitScript((init) => {
             localStorage.setItem("magpie.navLayout", "side");

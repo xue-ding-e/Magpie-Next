@@ -16,8 +16,8 @@ import (
 // translating it dropped the tools the vendor runs itself, Grok's x_search,
 // so Grok answered without searching, and the response's tools and usage
 // details). Codex persistent turns also need the native request. Other
-// subscriptions are translated as before. Messages isn't gathered,
-// as its stream has no event that holds the whole reply.
+// subscriptions are translated as before. Remote Messages replies are
+// assembled by gatherMessages from their blocks.
 func gathers(p provider.Provider, proto provider.Protocol, h http.Header, body []byte) bool {
 	if proto != provider.Responses || p.Account == nil || !p.Account.Stream || streamOf(body) {
 		return false
