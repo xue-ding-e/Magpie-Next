@@ -165,6 +165,8 @@ Go 版本以候选 `go.mod` 为准，完整 UI 工作流固定 Node 26.13.0，�
 
 测试前记录源码 SHA 和树，使用临时 HOME、配置和状态目录。Windows 同时隔离 USERPROFILE、APPDATA、LOCALAPPDATA 和 TEMP。Go 缓存路径先通过 `go env` 取得再注入测试进程。Windows 上用同一个私有目录设置 `TEMP`、`TMP` 和 `GOTMPDIR`，否则 `t.TempDir` 可能落在更新测试认可的临时目录之外。需要切换 Go 小版本时，核对 `go env GOROOT GOVERSION` 及实际编译器，避免从旧环境继承 `GOROOT`。带真实桌面焦点、遮挡或 WebView2 重启的测试需要对应环境，记录它实际执行的子用例及结果。
 
+Windows 下同步涉及 DSH 时，运行 `go test -count=1 -run '^Test(Dsh|KeepDsh|Dsbot)' ./internal/agent ./internal/library ./internal/sessions`，检查未安装时的分配上限、自定义目录、DS Bot 独立目录和位置变化。构建目录过深时，在任务副本检查长路径是否完整。Go 的工作树构建可能没有 `vcs.revision`，核对发布身份要检查包含 `.git` 目录的源码副本或正式制品。
+
 | 代理当前环境 | 本机做的事 |
 | --- | --- |
 | Windows | 本机 go vet、受影响 Go 测试、Windows 包编译和对应原生检查。UI 改动跑受影响的 Chromium 与 WebKit 用例。需要图形会话的重启绘制用例在受控的交互桌面运行。 |

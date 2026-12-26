@@ -214,10 +214,10 @@ jobs:
             TestPortCodexRolloutsKeepsPaginatedReferences \
             TestPortCodexRolloutsLeavesAnOpenThread \
             TestPortCodexRolloutsIncompleteScan \
-            TestDshDirInCustomDataDirectory TestDshDirInDshNext
+            TestDshDirInCustomDataDirectory TestDshDirInDshNext TestDshDirFollowsLiveRoots
           run_exact ./internal/agent TestWSLColdPlaceOpensNothing TestWSLProbeMarksCodexDesktopRuntime \
-            TestConnectCodexTwinsSkipsAndCleansCodexDesktopRuntime TestDshNextDataDirectory TestEveryFieldLabelHasTUIZh
-          run_exact ./internal/library TestDshNextSkillTarget
+            TestConnectCodexTwinsSkipsAndCleansCodexDesktopRuntime TestDshNextDataDirectory TestDshRoundWithoutDshBuildsNoCatalog TestEveryFieldLabelHasTUIZh
+          run_exact ./internal/library TestDshNextSkillTarget TestDshNotOnDsbotHome TestDsbotLibraryTarget
           run_exact ./internal/gui TestGatewayPauseAndResume TestWallOverlaysStayOpaque TestCoreScriptBudget \
             TestSessionsListMakesOnlyTheGatewayRowsItShows TestMaskingServiceSwitchKeepsSettings \
             TestUpdateNotesTasksEndWithBackend TestUpdateNotesTasksStayAsync TestUpdateUrgentNotesKeepOwnerVersion \
