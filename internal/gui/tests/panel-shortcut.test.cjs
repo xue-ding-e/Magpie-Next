@@ -80,6 +80,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await watchSettingsReads(page);
           await page.goto("http://magpie.test/?view=settings&tab=general");
           await settingsDrawn(page);
+          // The settings read can finish before panelkey.js has drawn its
+          // field. The web row must stay hidden even after it is populated.
+          await page.locator("#panelKey .key-rec").waitFor({ state: "attached" });
+          await page.locator("#view-settings:not(.set-wait)").waitFor();
           return { page, posted, errors };
         };
         const { page, posted, errors } = await open({});

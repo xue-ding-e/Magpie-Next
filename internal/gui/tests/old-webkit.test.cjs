@@ -309,7 +309,11 @@ async function serve(route) {
   if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: 'window.bootPrefs = {lang:"en",theme:"light",web:true};' });
   if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
   if (url.pathname === "/api/state") return json(state);
-  if (url.pathname === "/api/usage/quotas") return json([]);
+  // With no allowances the panel removes its Usage tab after both reads.
+  // Give it a real card so this test always opens that page too.
+  if (url.pathname === "/api/usage/quotas") return json([
+    { provider: "codex", name: "Codex", icon: "codex-color", windows: [{ name: "Weekly", used: 40 }] },
+  ]);
   if (url.pathname === "/api/groups") return json({ groups: [] });
   if (url.pathname === "/api/providers") return json({ providers: [], presets: [], gateway: { running: true } });
   if (url.pathname === "/api/gateway/trace") {
@@ -348,7 +352,11 @@ test("with Safari 15.0's built-ins, the panel and the window draw every page", a
         assert(await page.locator("#ptabs").isVisible(), "the panel's tabs are the page's own, drawn by app.js");
         for (const tab of ["usage", "routing", "agents"]) {
           const b = page.locator(`#ptabs [data-ptab="${tab}"]`);
-          if (await b.isVisible()) await b.click();
+          if (tab !== "routing" || (await b.isVisible())) {
+            await b.click();
+            await page.waitForFunction((t) => document.body.dataset.ptab === t, tab);
+            if (tab === "usage") await page.locator("#panelQuota .pq-card").first().waitFor();
+          }
           await page.waitForTimeout(150);
         }
         await page.locator("#profBtn").click();
