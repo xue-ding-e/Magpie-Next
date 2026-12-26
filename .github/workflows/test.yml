@@ -199,12 +199,13 @@ jobs:
           }
           # Keep shared release inputs and the offline test boundary in
           # the Windows gate too. The independent platform suites run later.
-          run_exact . TestEveryBuildIsLean
+          run_exact . TestEveryBuildIsLean TestInitLeavesLazyTables
           run_exact ./internal/netguard TestEveryDialAsksHold
           run_exact ./internal/testenv TestEveryPackageStaysOffTheNetwork
           run_exact ./internal/update TestDownloadSlowSite
           run_exact ./internal/update/nextrelease TestGitHubMetadataDialHonorsHold
           run_exact ./internal/gateway \
+            TestClaudeRunSettingVariants TestCallerWordsStayAsWritten TestCallerWordsOfTheFolder \
             TestCodexLongTurnContinues \
             TestCodexDesktopMetadataDoesNotReachBackend \
             TestCodexOversizedTurnRecoversVisibleAnswer \
@@ -239,7 +240,8 @@ jobs:
             TestUpdateNotesTasksEndWithBackend TestUpdateNotesTasksStayAsync TestUpdateUrgentNotesKeepOwnerVersion \
             TestUpdateAvailableFixtureEndsItsNotes TestRestartTakesTheNewestOut TestRestartClickOutlastsASlowFeed
           run_exact ./internal/redact TestMaskJSONToolArgumentsKeepJSON TestMaskJSONEncryptedToolArguments \
-            TestCleanUnderItsOptions TestCleanPartsKeepTheirPlace
+            TestCleanUnderItsOptions TestCleanPartsKeepTheirPlace \
+            TestAppNamesNotPersons TestPersonBesideAppStillMasked
           run_exact ./internal/plugin TestHostOAuthCallbackKeepsAccessOnly
           run_exact ./internal/tui TestEveryWordHasZh
           run_exact ./internal/provider TestResetPriorityDue TestResetPriorityParse TestProviderFieldsSortedForSync \
