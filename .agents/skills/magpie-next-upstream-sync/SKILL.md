@@ -35,6 +35,7 @@ description: 在 xue-ding-e/Magpie-Next 跟踪 yetone/magpie 源码。用户说�
 - 先对齐候选要求的 Go 工具链和缓存，Windows 令 `TEMP`、`TMP`、`GOTMPDIR` 指向同一个私有临时目录。重放更新夹具时，出现真实发布版本或公网请求就检查隔离配置并修正。检查上游拆出的页面模块及新增语言，运行词典完整性、导航超时和双浏览器用例。Windows 包验证与独立平台、全量 UI 分片分别报告。
 - 同步涉及客户端目录探测时，重放 Windows 的 `^Test(Dsh|KeepDsh)` 整组、会话和库的目录测试。先查未安装状态、长目录、设置变化和多根目录并发，再优化分配，保留上游性能上限。长路径检出失败要核对缺失清单；在任务副本开启 `core.longpaths`。Go 工作树构建可能没有版本戳，核对发布身份时用含 `.git` 目录的干净副本和 `go version -m`。
 - 对照固定官方提交用 `git diff --no-renames --diff-filter=A --name-only <官方提交> HEAD -- '*_test.go'` 盘点独有 Go 测试。核对当前系统和标签下的 `go list` 结果，用 `go test -json -count=1` 按包和测试名区分通过、跳过与缺报。排除 `TestMain(m *testing.M)` 这类包初始化入口。Node.js 或浏览器用例应走真实的登录归并、弹层确认、手机和侧栏操作，使用合成凭据与本地接口。
+- 主线的 Linux、macOS 和竞态检查可能比 Windows 晚结束。按失败用例核对本仓与新上游，尤其是独有包的 `testenv.Main`、独立 HTTP 传输的 `netguard.Dial`、Makefile 的桌面与 CLI 标签、样式生成样本。先复现，再修正并用原断言复验。换页或重载时核对控件是否搬到了侧栏或新标签页，等待请求完成后再回收页面。
 - 用户指定的内网机可按本机 `lan-cicd` 与 `xenterm` 技能补充 Linux 验证，联网准备工具和公开依赖后用隔离作业验证。仓库不记录私人连接配置。正式 Windows 验证和发布仍交给 Actions。
 
 按手册第 3 至 5 节隔离本机验证。同步工具改动跑 `python -I -B -X utf8 build/next-upstream_test.py` 和 `python -I -B -X utf8 build/next-package-impact_test.py`。候选保持单父历史。获授权的自动集成走 GitHub 的 `integrate`，人工候选走 `codex/` 分支的 Windows 验证，绑定 `publish=false` 和完整 `expected_sha`。验证后回读远端 main，父提交变化时保留已解结果，在新父上重建并复验。只普通快进。保留已发布的本地提交顺序，上一批正式版验收后再发布下一批。报告固定范围、冲突及处理、验证、交付状态和未完成项。需要正式发布时核对版本、指向、两份程序与校验值、更新源和实际发布状态。

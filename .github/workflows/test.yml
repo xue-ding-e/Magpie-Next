@@ -197,6 +197,13 @@ jobs:
               fi
             done
           }
+          # Keep shared release inputs and the offline test boundary in
+          # the Windows gate too. The independent platform suites run later.
+          run_exact . TestEveryBuildIsLean
+          run_exact ./internal/netguard TestEveryDialAsksHold
+          run_exact ./internal/testenv TestEveryPackageStaysOffTheNetwork
+          run_exact ./internal/update TestDownloadSlowSite
+          run_exact ./internal/update/nextrelease TestGitHubMetadataDialHonorsHold
           run_exact ./internal/gateway \
             TestCodexLongTurnContinues \
             TestCodexDesktopMetadataDoesNotReachBackend \
@@ -227,7 +234,7 @@ jobs:
           run_exact ./internal/agent TestWSLColdPlaceOpensNothing TestWSLProbeMarksCodexDesktopRuntime \
             TestConnectCodexTwinsSkipsAndCleansCodexDesktopRuntime TestDshNextDataDirectory TestDshRoundWithoutDshBuildsNoCatalog TestEveryFieldLabelHasTUIZh
           run_exact ./internal/library TestDshNextSkillTarget TestDshNotOnDsbotHome TestDsbotLibraryTarget
-          run_exact ./internal/gui TestGatewayPauseAndResume TestWallOverlaysStayOpaque TestCoreScriptBudget \
+          run_exact ./internal/gui TestGatewayPauseAndResume TestWallOverlaysStayOpaque TestWallFixture TestCoreScriptBudget \
             TestSessionsListMakesOnlyTheGatewayRowsItShows TestMaskingServiceSwitchKeepsSettings \
             TestUpdateNotesTasksEndWithBackend TestUpdateNotesTasksStayAsync TestUpdateUrgentNotesKeepOwnerVersion \
             TestUpdateAvailableFixtureEndsItsNotes TestRestartTakesTheNewestOut TestRestartClickOutlastsASlowFeed

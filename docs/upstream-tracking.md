@@ -165,6 +165,8 @@ Go 版本以候选 `go.mod` 为准，完整 UI 工作流固定 Node 26.13.0，�
 
 测试前记录源码 SHA 和树，使用临时 HOME、配置和状态目录。Windows 同时隔离 USERPROFILE、APPDATA、LOCALAPPDATA 和 TEMP。Go 缓存路径先通过 `go env` 取得再注入测试进程。Windows 上用同一个私有目录设置 `TEMP`、`TMP` 和 `GOTMPDIR`，否则 `t.TempDir` 可能落在更新测试认可的临时目录之外。需要切换 Go 小版本时，核对 `go env GOROOT GOVERSION` 及实际编译器，避免从旧环境继承 `GOROOT`。带真实桌面焦点、遮挡或 WebView2 重启的测试需要对应环境，记录它实际执行的子用例及结果。
 
+更新出现新构建规则、网络限制或样式清单时，在候选上运行 `TestEveryBuildIsLean`、`TestEveryDialAsksHold`、`TestEveryPackageStaysOffTheNetwork`、`TestGitHubMetadataDialHonorsHold`、`TestDownloadSlowSite` 和 `TestWallFixture`。新增独立包用仓库的 `testenv.Main`，自建传输用 `netguard.Dial`。更改壁纸覆盖层后，仅用 `UPDATE=1` 执行 `TestWallFixture` 重建样本，清除该变量，检查差异后复跑。模拟旧站点下载用隔离的 `http://*.invalid`，不改公开源规则。
+
 候选的 Windows `run_exact` 会核对用例名称和顶层 PASS 记录。被跳过、目标更名和缺少运行时都需要处理。插件登录回调测试用 Node.js 和内存存储运行生产回调及 `settle`，全程只用合成凭据。界面用例在模型设置子页面完成后再保存外层账号，按页面布局从手机顶部或平板侧栏操作。
 
 Windows 下同步涉及 DSH 时，运行 `go test -count=1 -run '^Test(Dsh|KeepDsh|Dsbot)' ./internal/agent ./internal/library ./internal/sessions`，检查未安装时的分配上限、自定义目录、DS Bot 独立目录和位置变化。构建目录过深时，在任务副本检查长路径是否完整。Go 的工作树构建可能没有 `vcs.revision`，核对发布身份要检查包含 `.git` 目录的源码副本或正式制品。
