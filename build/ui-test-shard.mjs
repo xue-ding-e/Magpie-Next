@@ -179,7 +179,14 @@ export async function fileResults(repo, selected, eventFile) {
     assert(counts && Number.isInteger(counts.tests), "missing file test counts");
     found.set(relative, { file: relative, counts, success: event.data.success === true && counts.tests > 0 && counts.passed > 0 && counts.failed === 0 && counts.cancelled === 0 });
   }
-  assert.deepEqual([...found.keys()].sort(), [...selected].sort(), "selected file produced no summary");
+  // A module that throws during loading has no test:summary. Keep the
+  // other files' evidence and name each missing file, but fail the shard.
+  const missing = selected.filter((file) => !found.has(file));
+  if (missing.length) {
+    const error = new Error("selected file produced no summary: " + missing.join(", "));
+    error.partialResults = selected.filter((file) => found.has(file)).map((file) => found.get(file));
+    throw error;
+  }
   return selected.map((file) => found.get(file));
 }
 
@@ -210,7 +217,7 @@ export async function executeTests({ repo, selected, output, home = path.join(ou
     const results = await fileResults(repo, selected, events);
     return { exitCode: exitCode || (results.every((r) => r.success) ? 0 : 1), results };
   } catch (error) {
-    return { exitCode: exitCode || 1, results: [], error: error.message };
+    return { exitCode: exitCode || 1, results: error.partialResults || [], error: error.message };
   }
 }
 
@@ -224,7 +231,9 @@ export function shardFailures(reports, sourceSHA, count) {
     missing.delete(report.shardIndex);
     const files = report.results.filter((r) => !r.success).map((r) => r.file);
     if (report.exitCode || files.length || !report.inputsUnchanged || report.results.length !== report.selected.length) {
-      failed.push({ shard: report.shardIndex, files });
+      const reported = new Set(report.results.map((r) => r.file));
+      const noSummary = report.selected.filter((file) => !reported.has(file));
+      failed.push({ shard: report.shardIndex, files, ...(noSummary.length ? { noSummary } : {}) });
     }
   }
   return { sourceSHA, missingShards: [...missing], failed };

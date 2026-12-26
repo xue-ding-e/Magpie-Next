@@ -115,7 +115,7 @@ test("failure diagnostics identify files without certifying a partial run", () =
   parts.pop();
   assert.deepEqual(shardFailures(parts, source, 4), {
     sourceSHA: source, missingShards: [3],
-    failed: [{ shard: 1, files: [files[1]] }, { shard: 2, files: [] }],
+    failed: [{ shard: 1, files: [files[1]] }, { shard: 2, files: [], noSummary: parts[2].selected }],
   });
   assert.throws(() => verifyReports(parts, source, files.length, 4));
   assert.deepEqual(shardFailures(reports(), source, 4).failed, []);
@@ -166,6 +166,23 @@ test("real Node child retains each file result and the complete failure log", as
   assert.equal(result.results.length, 2);
   assert.deepEqual(result.results.map((r) => r.success), [true, false]);
   assert.match(await fs.readFile(path.join(root, "results/spec.log"), "utf8"), /visible sentinel/);
+});
+
+test("a load error keeps the other files' summaries and names the missing one", async (t) => {
+  const root = await fixture(t, ["a", "b", "c"]);
+  const selected = ["a", "b", "c"].map((name) => `internal/gui/tests/${name}.test.cjs`);
+  await fs.writeFile(path.join(root, selected[1]), "throw Error('load error sentinel');\n");
+  await fs.writeFile(path.join(root, selected[2]), "require('node:test')('bad', () => { throw Error('failed assertion'); });\n");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT; delete env.NODE_OPTIONS; delete env.BROWSER;
+  const result = await executeTests({ repo: root, output: path.join(root, "results"), selected, env });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.error, /no summary: internal\/gui\/tests\/b\.test\.cjs/);
+  assert.deepEqual(result.results.map((r) => [r.file, r.success]), [[selected[0], true], [selected[2], false]]);
+  const report = { ...result, sourceSHA: source, shardIndex: 0, selected, inputsUnchanged: true };
+  assert.deepEqual(shardFailures([report], source, 1).failed,
+    [{ shard: 0, files: [selected[2]], noSummary: [selected[1]] }]);
+  assert.match(await fs.readFile(path.join(root, "results/spec.log"), "utf8"), /load error sentinel/);
 });
 
 test("native child exit code is preserved instead of turning failure green", async (t) => {
