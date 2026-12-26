@@ -74,6 +74,8 @@ printf '%s\n' "$UPSTREAM_TAG" "$UPSTREAM_SHA" "$UPSTREAM_TREE" "$MAIN_SHA"
 
 先检查更新是否已被 Next 或上游其他实现覆盖。保留 Next 的本地词库及屏蔽优先级、账号编辑器、更新源和完整性校验、发布工作流，以及 main 上尚无上游等价实现的修复。曾有整树替换丢失 pii.FindContext 和脱敏 15 秒上限的事故。继续保留 [上游能力检查](../.github/workflows/upstream-alignment.yml)，并用实际回归确认行为。
 
+推送前还要比较本机和远端主线。另一个会话可能已将新功能交付到本机 `main`，远端暂时不变。核对这些提交的归属和发布范围。需要保留时，按它们在本机的原顺序作为前置提交，用新的独立工作树重放同步提交。用 `git range-diff` 或稳定补丁 ID 核对重放结果，复核两组改动触及的同一文件。旧候选不能证明新组合通过验证。为新 SHA 重新派发验证，再普通快进。
+
 ## 2. 生成单父候选
 
 **自动集成**使用 `git merge-tree --write-tree`，显式以上一次官方 commit 作共同基线，把当前 Next main 和固定的官方目标做三方合并。干净时，脚本在结果树写入新的基线记录，创建只以当前 Next main 为父的候选提交，提交说明含 `Official-Commit` 和 `Official-Tree`。候选分支为 `sync/upstream-<官方标签>-<本次Next父提交前12位>`。

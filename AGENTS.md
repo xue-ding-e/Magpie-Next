@@ -51,7 +51,10 @@ Keep Git history linear. Never run `git merge`, use a pull that creates a
 merge commit, or use GitHub's merge-commit action. Integrate reviewed work
 with rebase, cherry-pick, or the runbook's single-parent upstream snapshot,
 then use an ordinary fast-forward push. Recheck the remote tip before
-publishing. A cleanup request does not authorize rewriting published history.
+publishing. Check local main as well. If another checkout delivered work to
+local main during validation, preserve the approved commits in order,
+replay the batch on that tip and validate the combined SHA on a new
+candidate branch. A cleanup request does not authorize rewriting published history.
 
 Keep temporary local branches, origin branches and worktrees only while
 their work is needed. Before removing one, inspect its commits, staged and

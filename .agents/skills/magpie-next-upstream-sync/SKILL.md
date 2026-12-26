@@ -16,7 +16,7 @@ description: 在 xue-ding-e/Magpie-Next 跟踪 yetone/magpie 源码。用户说�
 
 ## 锁定三方输入
 
-1. 核对 `git status --short --branch`、`git worktree list`、`git remote -v` 及完整克隆状态。确认 `origin` 为 `xue-ding-e/Magpie-Next`，`upstream` 为 `yetone/magpie`。获取 `origin/main` 和官方引用，保留其他会话的改动和工作树。
+1. 核对 `git status --short --branch`、`git worktree list`、`git remote -v` 及完整克隆状态。确认 `origin` 为 `xue-ding-e/Magpie-Next`，`upstream` 为 `yetone/magpie`。获取 `origin/main` 和官方引用，保留其他会话的改动和工作树。比较本机 `main` 与 `origin/main`，发布前再比较一次。若本机新增了已交付且在本次发布范围内的提交，保留它们的原始顺序和哈希，从新父提交重放本批次。原候选已推送时用新的临时分支，逐项比对补丁和共有路径，核对合成结果，重新验证完整 SHA。
 2. `git show origin/main:build/next-upstream.json` 给出**上次完整官方基线**。以当前社区父提交和本批官方 SHA 配对。查询 `git ls-remote --refs origin 'refs/heads/sync/*'`。优先使用唯一的 `sync/pin-<tag>-<sha>`，起点可以早于当前 main。多个 pin、标签移动、历史分叉先核对来源。没有 pin 才按指定版本或最高数字标签选目标。不要跳过待处理的批次。`git ls-remote --refs --tags` 可能返回附注标签对象。抓取后用 `git rev-parse --verify 'FETCH_HEAD^{commit}'` 解析真实提交，再核对 tree 和 pin。记录本次请求的最新截止标签。若已有 pin 落后，先完成并回收它，再单独处理截止标签。
 3. 在最新社区父提交的干净独立工作树运行 `python -I -B -X utf8 build/next-upstream.py preview`。显式版本追加 `--tag v0.1.N`。检查输出中的状态和原因。`manual review` 即使退出码为零也表示有阻塞。只查时到此为止。GitHub 定时预演、集成和验证回调使用[已有工作流](../../../.github/workflows/next-upstream.yml)，不另建本机定时任务。
 
@@ -33,7 +33,7 @@ description: 在 xue-ding-e/Magpie-Next 跟踪 yetone/magpie 源码。用户说�
 - 在候选提交上执行 `python -I -B -X utf8 build/next-upstream.py audit --tag v0.1.N`。它核对 Git 中的官方来源、递归 UI 清单、意外缺失文件和 Next 引入的空白错误。检查上游样本自身的空白时，先用 blob 验明来源，保留完整 SSE 分隔行和生成物。只有已复核的两个 Amp 启动脚本允许缺失，内容变化需重审。对 `Next-only UI tests` 逐项复验。用 `git log --diff-filter=D <官方提交> -- <路径>` 检查曾被官方删除的旧文件，核对替代页面、接口和覆盖范围后移植仍有价值的断言。
 - 人工候选也要按最近公开 Release 运行手册中的打包影响预检。识别所有新增路径和模式，补准入测试。`publish=false` 的验证不能证明主线的自动发布分类会通过。遇到 UI 分片失败，取同一 SHA 的 `diagnostics.json` 和各片 `spec.log`。分别看 `files` 中的断言失败和 `noSummary` 中的加载失败，文件缺报或分片不全时保持失败。先核对测试使用的模块、函数签名、状态接口和桌面事件注册是否与发布程序一致，保留所有断言。
 - 先对齐候选要求的 Go 工具链和缓存，Windows 令 `TEMP`、`TMP`、`GOTMPDIR` 指向同一个私有临时目录。重放更新夹具时，出现真实发布版本或公网请求就检查隔离配置并修正。检查上游拆出的页面模块及新增语言，运行词典完整性、导航超时和双浏览器用例。Windows 包验证与独立平台、全量 UI 分片分别报告。
-- 同步涉及客户端目录探测时，重放 Windows 的 `^Test(Dsh|KeepDsh)` 整组、会话和库的目录测试。先查未安装状态、长目录、设置变化和多根目录并发，再优化分配，保留上游性能上限。长路径检出失败要核对缺失清单；在任务副本开启 `core.longpaths`。Go 工作树构建可能没有版本戳，核对发布身份时用含 `.git` 目录的干净副本和 `go version -m`。
+- 同步涉及客户端目录探测时，重放 Windows 的 `^Test(Dsh|KeepDsh)` 整组、会话和库的目录测试。先查未安装状态、长目录、设置变化和多根目录并发，再优化分配，保留上游性能上限。长路径检出失败要核对缺失清单，在任务副本开启 `core.longpaths`。文件变更通知和权限测试使用支持相应语义的测试目录。Windows 文件监听器在外接盘上不响应时，保持相同源码和断言，改用 NTFS 临时目录核对。Go 工作树构建可能没有版本戳，核对发布身份时用含 `.git` 目录的干净副本和 `go version -m`。
 - 对照固定官方提交用 `git diff --no-renames --diff-filter=A --name-only <官方提交> HEAD -- '*_test.go'` 盘点独有 Go 测试。核对当前系统和标签下的 `go list` 结果，用 `go test -json -count=1` 按包和测试名区分通过、跳过与缺报。排除 `TestMain(m *testing.M)` 这类包初始化入口。Node.js 或浏览器用例应走真实的登录归并、弹层确认、手机和侧栏操作，使用合成凭据与本地接口。
 - 主线的 Linux、macOS 和竞态检查可能比 Windows 晚结束。按失败用例核对本仓与新上游，尤其是独有包的 `testenv.Main`、独立 HTTP 传输的 `netguard.Dial`、Makefile 的桌面与 CLI 标签、样式生成样本。先复现，再修正并用原断言复验。换页或重载时核对控件是否搬到了侧栏或新标签页，等待请求完成后再回收页面。
 - 用户指定的内网机可按本机 `lan-cicd` 与 `xenterm` 技能补充 Linux 验证，联网准备工具和公开依赖后用隔离作业验证。仓库不记录私人连接配置。正式 Windows 验证和发布仍交给 Actions。
