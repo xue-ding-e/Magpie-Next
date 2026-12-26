@@ -33,7 +33,19 @@ function lift(header) {
   assert.notEqual(end, -1, `${header} is not closed at the left margin`);
   return source.slice(start, end + 2);
 }
-const loadUsageSource = lift("async function loadUsage(asked) {");
+const loadUsageSource = lift("async function loadUsage(asked, range) {");
+// Hold each logical read independently, including two for the same period.
+// Sharing a fetch or cancelling it would hide out-of-order answers from
+// the guards we exercise here. No custom range is pinned in these cases.
+const overviewEnv = `
+const mode = "window";
+function pinNow() {}
+function ledPending() {}
+function rangeSignal() {}
+function ledAborted() { return false; }
+const readOnce = api;
+function quotasAll() { return loadQuotas(true); }
+`;
 // an asked read goes through quotasOpened (#1588), which asks only once in
 // QUOTAS_OPEN_GAP; both are lifted with loadUsage, so a page() without them
 // can't stop loadUsage before it reads (#1632)
@@ -60,7 +72,7 @@ function page() {
   const script = [
     `
 let view = "usage", usageTab = "usage", period = "today", usage = null, usageVia = "all";
-let usageRead = 0;
+let usageRead = 0, ledger = null;
 const performance = { now: () => 0 };
 const reads = [];        // api() paths, in the order they were asked for
 const drawn = [];        // renderUsage(): { period, usage }
@@ -82,6 +94,7 @@ function loadQuotas(asked) { quotaCalls.push(asked === true); if (asked) quotasA
 function loadSessions() { return Promise.resolve("sessions"); }
 function loadLedger() { return Promise.resolve("requests"); }
 `,
+    overviewEnv,
     quotasOpenedSource,
     usageForSource,
     loadUsageSource,
@@ -222,6 +235,7 @@ function loadQuotas(asked) { quotaCalls.push(asked === true); if (asked) quotasA
 function loadSessions() { return Promise.resolve("sessions"); }
 function loadLedger() { return Promise.resolve("requests"); }
 `,
+    overviewEnv,
     quotasOpenedSource,
     usageForSource,
     loadUsageSource,
