@@ -22,9 +22,10 @@ from the three inputs and verify Next behavior. For a standalone bug, check
 the pinned and newer upstream implementations before porting a fix.
 Keep the last full baseline unchanged for a partial port. Repository
 tracking runs in GitHub Actions. Local handoff starts on user request.
-Before delivering a full upstream batch, replay the Next-only UI files
-listed by the sync audit. Check historical upstream deletions and newer
-screens even when an old test merged without a textual conflict.
+Before delivering a full upstream batch, replay both lists from the sync
+audit. They cover UI tests added by Next and upstream tests changed here.
+Check historical upstream deletions and newer screens even when an old
+test merged without a textual conflict.
 
 A successful preview can still say `manual review`. Check the pinned target
 and any newer release separately. Finish and retire the pin before starting

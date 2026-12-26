@@ -169,14 +169,18 @@ def audit(head, state, tag):
     # Upstream ships verbatim fixtures and generated bundles with whitespace.
     # Check all differences introduced by Next against those original bytes.
     git("diff", "--check", state["commit"], head, "--")
-    # A historical port can leave a test for a screen the official app
-    # has since replaced. List even unchanged Next-only fixtures so the
-    # maintainer can replay them alongside the new upstream coverage.
-    added = git("diff", "--no-renames", "--name-only", "-z", "--diff-filter=A",
-                state["commit"], head, "--", "internal/gui/tests").split(b"\0")
-    extra = [os.fsdecode(p) for p in added if p.endswith(b".test.cjs")]
+    # Compare with the official source, even for old Next changes that
+    # merged cleanly this time. A shared fixture can drift just as an
+    # extra fixture can when its page is replaced or repainted.
+    def fixtures(status):
+        paths = git("diff", "--no-renames", "--name-only", "-z", "--diff-filter=" + status,
+                    state["commit"], head, "--", "internal/gui/tests").split(b"\0")
+        return [os.fsdecode(p) for p in paths if p.endswith(b".test.cjs")]
+
+    extra, changed = fixtures("A"), fixtures("MT")
     report("audited", f"Next {head} · official {state['tag']} ({state['commit']}) · {count} UI files",
-           f"Next-only UI tests ({len(extra)}): " + json.dumps(extra, ensure_ascii=True))
+           f"Next-only UI tests ({len(extra)}): " + json.dumps(extra, ensure_ascii=True),
+           f"Next-modified UI tests ({len(changed)}): " + json.dumps(changed, ensure_ascii=True))
 
 
 def candidate_tree(main, base, target):

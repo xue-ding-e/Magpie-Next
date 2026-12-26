@@ -253,6 +253,19 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("helper.cjs", output)
         self.assertFalse(self.runs)
 
+    def test_audit_separates_changed_official_tests_from_next_only_files(self):
+        state = json.loads(git(self.dev, "show", "HEAD:" + sync.STATE))
+        put(self.dev, "internal/gui/tests/first.test.cjs", "// changed by Next\n")
+        put(self.dev, "internal/gui/tests/added.test.cjs", "// new in Next\n")
+        put(self.dev, "internal/gui/tests/extra.cjs", "// helper\n")
+        put(self.dev, sync.STATE, json.dumps(dict(state, ui_tests=2)) + "\n")
+        save(self.dev, "Change a shared test alongside a new one")
+        output = self.invoke("audit")
+        self.assertIn('Next-only UI tests (1): ["internal/gui/tests/added.test.cjs"]', output)
+        self.assertIn('Next-modified UI tests (1): ["internal/gui/tests/first.test.cjs"]', output)
+        self.assertNotIn("extra.cjs", output)
+        self.assertFalse(self.runs)
+
     def test_release_controls_require_review(self):
         self.official(2, ".github/workflows/synthetic.yml")
         self.assertIn("controls need review", self.invoke("preview"))
