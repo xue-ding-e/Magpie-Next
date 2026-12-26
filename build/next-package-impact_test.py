@@ -133,6 +133,15 @@ with tempfile.TemporaryDirectory(prefix='impact-embed-git.') as d:
    expect(delta,(True,True))
    expect(delta+raw(b'internal/gateway/numbers_test.go',b'A',b'000000'),(True,True))
    expect(delta+test,(True,True))
+# Pinned upstream additions. Unknown neighbors still require review.
+for path in [b'internal/gui/traylinux/bird-16.png', b'internal/provider/opencode_prompt_2.4.4.txt', b'internal/signinpage/magpie.svg']:
+ expect(raw(path,b'A',b'000000'),(True,True))
+ reject(raw(path+b'.extra'))
+for path in [b'internal/gui/tests/model-sheet.cjs',b'build/darwin/magpie.entitlements',b'native/privacy-filter/pf-serve.cpp']:
+ expect(raw(path),(True,False))
+expect(raw(b'site/deck/main.js'),(False,False))
+reject(raw(b'.agents/setup',b'A',b'000000',b'100755'))
+reject(raw(b'internal/gui/traylinux/unknown.png'))
 # Exercise real main output semantics against synthetic git evidence, no repository credentials.
 with tempfile.TemporaryDirectory(prefix='impact-main.') as d:
  oldenv=dict(os.environ);realgit=m.git;head='b'*40

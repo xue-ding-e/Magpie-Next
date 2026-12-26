@@ -33,6 +33,8 @@ CI={b'.github/workflows/next-windows-package.yml',b'build/next-package-impact.py
     b'internal/pii/guard/coreml_gen.py',b'native/privacy-filter/build.sh',
     b'native/privacy-filter/patches/weights-once.patch',b'native/privacy-filter/patches/weights-paged.patch',
     b'build/darwin/footprint-overlay.sh',b'build/darwin/footprint_test.go'}
+CI.update({b'build/darwin/entitlements_test.go',b'build/darwin/magpie.entitlements',b'build/darwin/magpie.icns',
+           b'native/privacy-filter/pf-serve.cpp'})
 # These reviewed scripts retain executable Git modes. The pinned upstream
 # upgrades add the footprint overlay and package sharder. Other additions,
 # symlinks and mode/type transitions still need separate review.
@@ -46,10 +48,13 @@ FIXTURES={b'internal/gui/tests/app-pages.cjs',b'internal/gui/tests/btn-align.cjs
           b'internal/gui/tests/fixtures/day-card-icon.svg',
           b'internal/gui/tests/fixtures/caller-keys.cjs',b'internal/gui/tests/fixtures/opendesign-favicon.svg',
           b'internal/gui/tests/fixtures/plugins-github-31.json'}
+FIXTURES.update({b'internal/gui/tests/agent-models-waits.cjs',b'internal/gui/tests/model-sheet.cjs',
+                 b'internal/gui/tests/skills-win-fixture.cjs',b'internal/gui/tests/fixtures/look-wallpaper.json'})
 # Explicit build inputs and files embedded by the linked Go source include
 # modules split out of app.js and the masking dictionaries. The former
 # icon.png remains listed so its upstream replacement can be classified.
-PRODUCT_FILES={b'main.go',b'go.mod',b'go.sum',b'LICENSE',b'THIRD_PARTY_NOTICES',b'third_party/jsonschema/go.mod',b'third_party/yaml.v3/go.mod',
+PRODUCT_FILES={b'internal/provider/opencode_prompt_2.4.4.txt',b'internal/signinpage/magpie.svg',
+               b'main.go',b'go.mod',b'go.sum',b'LICENSE',b'THIRD_PARTY_NOTICES',b'third_party/jsonschema/go.mod',b'third_party/yaml.v3/go.mod',
                b'internal/agent/opencode_models.js',b'internal/artifact/runtime.js',b'internal/artifact/shell.css',
                b'internal/artifact/shell.js',b'internal/gateway/chatpage/chat-demo-v0.1.1.zip',
                b'internal/gateway/chatpage/magpie.js',b'internal/gateway/skills_pull.sh',b'internal/gui/contrast.css',
@@ -65,6 +70,8 @@ PRODUCT_FILES={b'main.go',b'go.mod',b'go.sum',b'LICENSE',b'THIRD_PARTY_NOTICES',
                b'internal/provider/magpie.svg',b'internal/redact/bip39english.txt',b'internal/redact/zhdict.txt',
                b'internal/update/attest_root.json',
                b'internal/update/launcher-amd64.com',b'internal/update/launcher-arm64.com'}
+PRODUCT_FILES.update(f'internal/gui/traylinux/bird-{size}.png'.encode()
+                     for size in (16,20,22,24,32,40,44,48,64))
 PRODUCT_TREES=(b'internal/gui/assets/',b'internal/omarchy/widget/',b'internal/browserext/ext/',
                b'third_party/jsonschema/metaschemas/',b'build/windows/')
 # The site is deployed separately; its known scripts, docs and public assets
@@ -81,6 +88,8 @@ SITE_FILES={b'site/card.browser.mjs',b'site/cards.js',b'site/chan.browser.mjs',b
             b'site/public/BingSiteAuth.xml',b'site/public/docs.css',b'site/public/ff9d582867a8d6064bba06c3149d23ec.txt',
             b'site/public/import.html',b'site/public/index.html',b'site/public/install.sh',
             b'site/public/llms-full.txt',b'site/public/llms.txt',b'site/public/robots.txt',b'site/public/sitemap.xml'}
+SITE_FILES.update({b'site/deck.browser.mjs',b'site/deck/build.mjs',b'site/deck/main.js',b'site/libshares.js',
+                   b'site/public/deck.css',b'site/public/deck.js',b'site/public/omarchy.css',b'site/signin.browser.mjs'})
 SITE_TEST=re.compile(rb'site/[A-Za-z0-9_-]+\.test\.mjs\Z')
 SITE_ASSET=re.compile(rb'site/public/(?:docs/[A-Za-z0-9_/-]+\.(?:md|html)|(?:icons|img)/[A-Za-z0-9_./-]+\.(?:svg|png|webp|jpg|jpeg|gif|mp4))\Z')
 # Reviewed embedded host and its synthetic regression require a new package,
