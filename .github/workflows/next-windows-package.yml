@@ -128,7 +128,7 @@ jobs:
             'surface-resize.test.cjs',
             'update-check.test.cjs'
           ) | ForEach-Object { Join-Path 'internal/gui/tests' $_ }
-          node --test --test-concurrency=2 --test-timeout=360000 $tests
+          node --test --test-concurrency=1 --test-timeout=360000 $tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   package:
     needs: [impact, windows-validation, windows-ui]

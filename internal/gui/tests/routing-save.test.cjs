@@ -17,7 +17,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
-const { reach } = require("./reader.cjs");
+const { reach, settled } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const base = { icon: "generic", catalog: "", models: [{ id: "glm-5", name: "GLM-5", on: true }], agents: [], fallback: [], headers: {}, routing: "", affinity: "", ready: true };
@@ -96,6 +96,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await reach(page, control);
           const y = await page.locator("#view-providers").evaluate((e) => e.scrollTop);
           await control.click();
+          await control.and(page.locator('[aria-pressed="true"]')).waitFor();
           assert.equal(await page.locator("#view-providers").evaluate((e) => e.scrollTop), y, "a choice never scrolls the page");
         };
         const save = async () => {
@@ -137,8 +138,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await hours.inputValue(), "6.5");
         assert.equal(await options.locator('.segs').nth(1).locator('.opt[data-seg="soonest"]').getAttribute("aria-pressed"), "true");
         await choose("day");
+        // Showing the unsaved hint reflows the narrow editor, especially
+        // in German. Wait for that change before clicking the moving footer.
+        await box.locator(".munsaved").waitFor();
+        await settled(page);
         await click(page.getByRole("button", { name: await word("Cancel"), exact: true }));
         await page.getByRole("alertdialog").locator("button").last().click();
+        await page.locator(".editor").waitFor({ state: "detached" });
         await open();
         assert.equal(await options.locator('.segs .opt[data-seg="month"]').getAttribute("aria-pressed"), "true", "Cancel drops the staged cycle");
         await click(box.locator("label").first());
