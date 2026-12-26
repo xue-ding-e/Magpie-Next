@@ -7,13 +7,22 @@ import (
 	"testing"
 )
 
+func dsbotTestHome(t *testing.T) string {
+	t.Helper()
+	h := sandbox(t)
+	// DS Bot checks Electron's locations.json before using ~/.ds-bot.
+	// On Windows os.UserConfigDir needs APPDATA even for that fallback.
+	t.Setenv("APPDATA", filepath.Join(h, "AppData", "Roaming"))
+	return h
+}
+
 // DS Bot's own DSH runs on its data folder (~/.ds-bot by default) with the
 // profile ds-bot: the Library gives it MCP servers in that profile's patch
 // list, its instructions in AGENTS.md there and its skills in its skills
 // folder, as dsh's are given in ~/.dsh, and nothing of it reaches ~/.dsh
 // (sunset on Discord: DS Bot was in no picker of the Library's MCP page).
 func TestDsbotLibraryTarget(t *testing.T) {
-	h := sandbox(t)
+	h := dsbotTestHome(t)
 	home := filepath.Join(h, ".ds-bot")
 	p := filepath.Join(home, "profiles", "ds-bot", "cordis.patch.yml")
 	dshP := filepath.Join(h, ".dsh", "profiles", "web", "cordis.patch.yml")
@@ -64,7 +73,7 @@ func TestDsbotLibraryTarget(t *testing.T) {
 // in the Library too: DS Bot's target has it, and dsh none, so no two
 // agents' rows are written into one patch list.
 func TestDshNotOnDsbotHome(t *testing.T) {
-	h := sandbox(t)
+	h := dsbotTestHome(t)
 	home := filepath.Join(h, ".ds-bot")
 	write(t, filepath.Join(home, "profiles", "ds-bot", "cordis.patch.yml"), "[]\n")
 	t.Setenv("DSH_HOME", home)
