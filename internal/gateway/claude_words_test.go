@@ -32,16 +32,22 @@ func wordsDir(t *testing.T, more ...string) string {
 	return dir
 }
 
+func checkCallerWords(t *testing.T, w *callerWords, s, want string) {
+	t.Helper()
+	if got := w.text(s); got != want {
+		t.Errorf("%q became %q, want %q", s, got, want)
+	}
+	parts := []map[string]any{{"type": "text", "text": s}}
+	expected := []map[string]any{{"type": "text", "text": want}}
+	if got := w.content(parts); !reflect.DeepEqual(got, expected) {
+		t.Errorf("%q became %v, want %v", s, got, expected)
+	}
+}
+
 // asWritten checks that w leaves s byte for byte.
 func asWritten(t *testing.T, w *callerWords, s string) {
 	t.Helper()
-	if got := w.text(s); got != s {
-		t.Errorf("%q became %q", s, got)
-	}
-	parts := []map[string]any{{"type": "text", "text": s}}
-	if got := w.content(parts); !reflect.DeepEqual(got, parts) {
-		t.Errorf("%q became %v", s, got)
-	}
+	checkCallerWords(t, w, s, s)
 }
 
 // Code and prose that name nothing of the folder stay byte for byte.
@@ -50,6 +56,21 @@ func TestCallerWordsStayAsWritten(t *testing.T) {
 	if runtime.GOOS != "windows" { // where these can be paths
 		asWritten(t, w, `NSLog(@"hello, %@\n", @"Loading..."); s = @"\n"; thanks @someone...`)
 		asWritten(t, w, "git show @{u}..HEAD")
+	}
+	// Windows and WSL treat a double dot anywhere in a reference as
+	// a possible path, even in an ellipsis or a CSS URL.
+	wsl := newCallerWords(w.dir, true, true)
+	for _, s := range []string{
+		"@...",
+		"@media(min-width:1px){.a{b:url(../c.png)}" + strings.Repeat("a{b:c}", 9000) + "}",
+	} {
+		guarded := "@ " + s[1:]
+		checkCallerWords(t, wsl, s, guarded)
+		if runtime.GOOS == "windows" {
+			checkCallerWords(t, w, s, guarded)
+		} else {
+			asWritten(t, w, s)
+		}
 	}
 	for _, s := range []string{
 		"no sign at all",
@@ -60,13 +81,12 @@ func TestCallerWordsStayAsWritten(t *testing.T) {
 		"@SuppressWarnings(\"unchecked\")\n@app.route(\"/users/<int:id>\", methods=[\"GET\"])\ndef users(id): ...",
 		"import { Button } from \"@/components/ui/button\"",
 		"@media (max-width: 420px) { }",
-		"@media(min-width:1px){.a{b:url(../c.png)}" + strings.Repeat("a{b:c}", 9000) + "}",
 		"git@github.com:yetone/magpie.git",
 		"thanks @someone, and @someone-else! @…",
 		"@", "a @ b", "@@", "@@types/node", "@ notes.txt", "x@notes.txt", "'@notes.txt'",
 		"npx @agent-infra/mcp-server-browser, and @agent-client-protocol/sdk", "@agents", "@agent", "@agent-", "@agent-/x", "@agent_x and @reagent-x", "x@agent-Plan",
 		`@"Plan"`, `@"Plan(agent)"`, `@"Plan (agent) "`,
-		"@.", "@...", "@()", "@source/main.go", "@notes.txt2", "@notes", "@src-utils/x", "@src/gone.txt", "@src2/#L1",
+		"@.", "@()", "@source/main.go", "@notes.txt2", "@notes", "@src-utils/x", "@src/gone.txt", "@src2/#L1",
 		`NSString *s = @"text";`, `x = @"";`, `c = @"#ff0000";`,
 		"s = @\"on two\nlines\"", `s = @"a \"quoted\" word"`, `s = @"notes.txt2"`, `s = @"src/gone.txt"`, `s = @"my"`,
 		"@Override\npublic String toString() { return name; }",
@@ -98,7 +118,11 @@ func TestCallerWordsOfTheFolder(t *testing.T) {
 		"s = @\"on two\nlines\"":        "s = @ \"on two\nlines\"",
 		"thanks @someone, and":          "thanks @ someone, and",
 	} {
-		asWritten(t, bare, s)
+		if runtime.GOOS == "windows" && s == `@"Loading..."` {
+			checkCallerWords(t, bare, s, want)
+		} else {
+			asWritten(t, bare, s)
+		}
 		if !slices.ContainsFunc(names, func(name string) bool { return strings.Contains(s, name) }) {
 			continue // it can't be a name there
 		}
