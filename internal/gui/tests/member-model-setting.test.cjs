@@ -14,7 +14,7 @@ const { watchSettingsReads, settingsDrawn, reach, pickItem } = require("./reader
 const assets = path.resolve(__dirname, "../assets");
 const words = {
   en: { name: "Model name in replies", head: "Replies", asked: "The model asked for", member: "The member that answered", sub: "X-Magpie-Response-Model (asked, member or vendor)" },
-  zh: { name: "回复里的模型名", head: "回复", asked: "所要的模型", member: "作答的成员", sub: "只为该请求指定" },
+  zh: { name: "回复里的模型名", head: "回复", asked: "请求的模型", member: "实际使用的模型", sub: "回复中写哪个" },
 };
 
 function serve(lang, saved) {
