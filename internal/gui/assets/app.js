@@ -9507,12 +9507,12 @@ function edAlignAt(n) {
   // once: observed again, it is told its size again, and so on each frame
   l && (l.edSeen ||= !edAlign.observe(l));
   const lab = cols.length > 1 ? parseFloat(cols[0]) || 0 : 0;
-  // only when changed; an open fold's later change a frame later, or its
-  // own height change is reported as an observer loop (a page error)
+  // Even the first alignment can wrap an already open fold's controls.
+  // Changing its height during resize delivery triggers a WebKit loop.
   const at = (lab && lab + parseFloat(cs.columnGap)) + "px";
   if (n.style.getPropertyValue("--ed-lab") === lab + "px" && n.style.getPropertyValue("--ed-at") === at) return;
   const set = () => { n.style.setProperty("--ed-lab", lab + "px"); n.style.setProperty("--ed-at", at); };
-  if (n.open && n.style.getPropertyValue("--ed-at")) requestAnimationFrame(set); else set();
+  if (n.open) requestAnimationFrame(set); else set();
 }
 const edAligned = (n) => (edAlign.observe(n), n);
 // frame holds an editor's head and its buttons still while the fields

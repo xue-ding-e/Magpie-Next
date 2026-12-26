@@ -82,6 +82,14 @@ controls inside Advanced with that disclosure open. See
 [`segs-glide.test.cjs`](../../internal/gui/tests/segs-glide.test.cjs)
 and [`skill-where.test.cjs`](../../internal/gui/tests/skill-where.test.cjs).
 
+An editor can open with Advanced already expanded. Align its fields on
+the next animation frame, including the first time the editor measures
+them. A change in column width can wrap the controls and change the
+height of the same fold whose resize notification is being delivered.
+Check the expanded rows and their handles in
+[`group-editor-align.test.cjs`](../../internal/gui/tests/group-editor-align.test.cjs)
+and [`grip-inset.test.cjs`](../../internal/gui/tests/grip-inset.test.cjs).
+
 In a narrow sidebar window the current page's name stays in the title
 bar. Drop earlier breadcrumb parts even on an empty toolbar. Once the
 mirrors button shows only its icon, the plugin search can shrink to 64px.
