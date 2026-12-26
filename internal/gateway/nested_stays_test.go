@@ -230,6 +230,11 @@ func TestNestedGroupKeepsItsOwnStays(t *testing.T) {
 	run := func(t *testing.T, way, stays string, deep int, ruled int, does func(*testing.T, *Server) (string, Route)) (string, Route) {
 		t.Helper()
 		fresh(t)
+		// The fixtures reuse provider IDs across strategies. A timing
+		// measured in an earlier compaction must not decide the first
+		// turn here, before there is any session to keep.
+		forgetSpeeds()
+		t.Cleanup(forgetSpeeds)
 		a, b, y, z := &sealer{name: "a", down: true}, &sealer{name: "b"}, &sealer{name: "y"}, &sealer{name: "z"}
 		stayUpstreams(t, a, b, y, z)
 		windows := map[string]provider.Allowance{"k-a": week(80, soon), "k-b": week(10, soon), "k-y": week(95, soon)}
