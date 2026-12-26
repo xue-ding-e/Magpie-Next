@@ -189,7 +189,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           let b = await still();
           const hit = () => row.evaluate((r) => {
             const b = r.getBoundingClientRect();
-            return r.contains(document.elementFromPoint(b.left + 6, b.top + b.height / 2));
+            // A fresh provider list can replace the row while still() is
+            // watching it. Aim at the same live box that passed the hit test.
+            const x = b.left + 6, y = b.top + b.height / 2;
+            return r.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
           });
           for (let i = 0; i < 6 && !(await hit()); i++) {
             const view = await row.evaluate((r) => {
@@ -201,8 +204,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             await page.mouse.wheel(0, b.y + b.height / 2 - y);
             b = await still();
           }
-          assert(await hit(), `${k.name}: the reader can point at the row beside its grip`);
-          await page.mouse.move(b.x + 6, b.y + b.height / 2);
+          const point = await hit();
+          assert(point, `${k.name}: the reader can point at the row beside its grip`);
+          await page.mouse.move(point.x, point.y);
           await page.waitForFunction(([r, g]) => {
             const e = document.querySelector(r)?.querySelector(g);
             return e && getComputedStyle(e, e.classList.contains("grip") ? null : "::before").opacity === "1";
