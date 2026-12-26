@@ -21731,13 +21731,23 @@ function puttingBack(v, from, h) {
 // macOS 13)
 let deaf = false;
 try { deaf = localStorage.getItem("magpie.unheardWheels") === "1"; } catch {}
-const waits = new WeakMap();
+const waits = new WeakMap(), wheelEnds = new WeakMap();
 function waitsBack(v) {
   const d = Math.sign(Math.round(v.scrollTop - (readerAt.get(v) ?? 0))), w = waits.get(v);
   if (!d) return false;
   clearTimeout(w?.t); waits.delete(v);
-  if (w?.d === d && w.h === v.scrollHeight && performance.now() - w.at < 80) { readerWay.set(v, d); readerLeaves(v); flings(); return true; }
-  const h = v.scrollHeight;
+  // A short loading view can run out of room during a gesture. The
+  // wheel makes no scroll events at that edge until the data arrives.
+  // Keep only the next downward step from the same edge, only if the
+  // view actually grew. A lone scroll at rest still waits as before.
+  const h = v.scrollHeight, end = wheelEnds.get(v), now = performance.now();
+  wheelEnds.delete(v);
+  const more = d > 0 && end && end.top === readerAt.get(v) && h > end.h && now - end.at < 1000;
+  if (more || (w?.d === d && w.h === h && now - w.at < 80)) {
+    readerWay.set(v, d); readerLeaves(v); flings();
+    if (d > 0 && v.scrollTop + v.clientHeight >= h - 1) wheelEnds.set(v, { top: v.scrollTop, h, at: now });
+    return true;
+  }
   waits.set(v, { d, h, at: performance.now(), t: setTimeout(() => { waits.delete(v); if (d > 0 && h === v.scrollHeight && v.scrollTop + v.clientHeight >= h - 1) { readerWay.set(v, d); readerLeaves(v); } else if (!readerTurn() && held?.v !== v) { const from = v.scrollTop; backToReader(v); puttingBack(v, from, false); } }, 120) });
   return true;
 }
@@ -21875,7 +21885,12 @@ function pinnedAt(v) {
 // as soon as what's above it has changed size, before the reader sees it
 // (followPin; a part redrawn or moved with nothing changing size calls it)
 function followPin(v) {
-  if (pinOf.has(v) && (!pinOnly.has(v) || pinAt.get(v)) && !v.hidden && held?.v !== v && !readerTurn()) backToReader(v);
+  if (!pinOf.has(v) || (pinOnly.has(v) && !pinAt.get(v)) || v.hidden || held?.v === v || readerTurn()) return;
+  // WebKit can move the view before delivering its first scroll event.
+  // A resize or a quota redraw must let waitsBack decide if that step
+  // begins a gesture. A lone script scroll is still put back on timeout.
+  if (deaf && (waits.has(v) || Math.abs(v.scrollTop - (readerAt.get(v) ?? 0)) >= 1)) return;
+  backToReader(v);
 }
 const pinSizes = new ResizeObserver(() => { for (const v of pinOf.keys()) followPin(v); });
 function backToReader(v) {
