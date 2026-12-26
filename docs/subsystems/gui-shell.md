@@ -72,6 +72,11 @@ weight, style and stretch. Desktop text uses the app's 12px code scale; at the
 app's mobile-browser breakpoint all three use 16px, retaining the mobile input
 size while keeping the readable and editable representations consistent.
 
+Menu height falls back to viewport height before using dynamic viewport
+units. Enhancements using `:has()` have an explicit feature query. The
+desktop layout stays usable on Safari 15.0 without those rules. See
+[`old-webkit.test.cjs`](../../internal/gui/tests/old-webkit.test.cjs).
+
 Settings → Privacy & Security shows the saved Masking profile and this
 computer's **Masking service**. The profile switch stores `maskingOff`.
 A key that requires masking can still use its rules. The local service

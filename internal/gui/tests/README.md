@@ -1947,9 +1947,10 @@ no regex lookbehind, v flag or modifiers, class static block, decorator,
 import attributes or `using`, in a literal or `new RegExp("…")`; no built-in
 newer than 15.0 (`.at`, `findLast`, `structuredClone`, `Object.hasOwn`,
 `toSorted`, Set methods, `Object.groupBy`, `Promise.withResolvers` …) unless
-`compat.js`, loaded before the rest, fills it in; the styles no `:has()`, no
-`:focus-visible` in a list with other selectors, no nesting or dvh units, and
-container queries, `subgrid` columns and a `color-mix()` custom property
+`compat.js`, loaded before the rest, fills it in; the styles guard `:has()` and
+`100dvh` with their own positive `@supports` queries. The menu has a `100vh`
+fallback. There is no `:focus-visible` mixed with other selectors or nesting,
+and container queries, `subgrid` columns and a `color-mix()` custom property
 only with an `@supports not (…)` fallback in the same file. Then, in WebKit
 with those built-ins deleted, the panel's tabs and the window's pages are
 drawn with no page error. It cannot run an old engine, so syntax is judged

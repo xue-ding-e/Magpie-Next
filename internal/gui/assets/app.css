@@ -522,7 +522,10 @@ body:not(.side-nav) #nav button:is([data-view="groups"], [data-view="artifacts"]
 /* More's menu: the whole map, as the sidebar is (phonetabs.js): the
    pages in their groups, each with its tab's mark, and a page's own tabs
    under its name, as tall as the window leaves it and scrolled past that */
-.pop.proto-menu.nav-more-menu { width: 280px; max-height: min(640px, calc(100dvh - var(--tabbar, 0px) - 64px)); gap: 0; }
+.pop.proto-menu.nav-more-menu { width: 280px; max-height: min(640px, calc(100vh - var(--tabbar, 0px) - 64px)); gap: 0; }
+@supports (height: 100dvh) {
+  .pop.proto-menu.nav-more-menu { max-height: min(640px, calc(100dvh - var(--tabbar, 0px) - 64px)); }
+}
 .nav-more-menu .pm-head { display: none; }
 .nav-more-menu .pm-item { align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; }
 .nav-more-menu .nav-ic { display: block; flex: none; width: 20px; height: 20px; color: var(--fg-2); }
@@ -948,13 +951,15 @@ body.window .row .ic { width: 22px; height: 22px; }
    and held at the top it sat 4.4px over the row's middle (selenoskia on
    X, 11-30: 「设置中选项文本有的垂直居中，有的是歪的」;
    settings-name-centre.test.cjs). */
-:is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)) > :is(.ic, .pm-logo) { align-self: flex-start; }
-/* its two :has() side by side, never one on an :is() that holds the other:
-   WebKit then took 1.8 s to put a list of 5,000 rows on the page, any list,
-   and 0.4 s this way (has-in-has.test.cjs) */
-:is(.row.stat:has(> :is(.ic, .pm-logo, .ag-handle)), .row:has(> .who > .sub:not(:empty), > .who.with-models):has(> :is(.ic, .pm-logo, .ag-handle))) > .who { align-self: flex-start; }
-.row:not(.stat):has(> .who > .sub:not(:empty), > .who.with-models) > :is(.ic, .pm-logo) { margin-top: 4.75px; margin-bottom: -4.75px; }
-:is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)) > .ag-handle { align-self: flex-start; margin-top: calc(1.75px + var(--who-top, 0px)); }
+@supports selector(:has(*)) {
+  :is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)) > :is(.ic, .pm-logo) { align-self: flex-start; }
+  /* its two :has() side by side, never one on an :is() that holds the other:
+     WebKit then took 1.8 s to put a list of 5,000 rows on the page, any list,
+     and 0.4 s this way (has-in-has.test.cjs) */
+  :is(.row.stat:has(> :is(.ic, .pm-logo, .ag-handle)), .row:has(> .who > .sub:not(:empty), > .who.with-models):has(> :is(.ic, .pm-logo, .ag-handle))) > .who { align-self: flex-start; }
+  .row:not(.stat):has(> .who > .sub:not(:empty), > .who.with-models) > :is(.ic, .pm-logo) { margin-top: 4.75px; margin-bottom: -4.75px; }
+  :is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)) > .ag-handle { align-self: flex-start; margin-top: calc(1.75px + var(--who-top, 0px)); }
+}
 .empty-state { padding: 36px 20px; text-align: center; color: var(--muted); }
 .empty-state b { display: block; color: var(--fg); font-weight: calc(500 + var(--ui-shift, 0)); margin-bottom: 4px; }
 
@@ -1067,8 +1072,10 @@ body.window .row.agent .who .ag-cli { flex: 0 1 auto; overflow: hidden; }
 @container (max-width: 250px) { body.window .row.agent .ag-offpath { display: none; } }
 /* what an older omp keeps out (#11351) shows at every width: a phone has no
    tip to say it, so where the line has no room it takes the next one, whole */
-body.window .row.agent .who:has(> .ag-cli > .ag-ompold) { flex-wrap: wrap; }
-body.window .row.agent .ag-cli:has(> .ag-ompold) { display: contents; }
+@supports selector(:has(*)) {
+  body.window .row.agent .who:has(> .ag-cli > .ag-ompold) { flex-wrap: wrap; }
+  body.window .row.agent .ag-cli:has(> .ag-ompold) { display: contents; }
+}
 .ag-missing.ag-ompold { max-width: 100%; white-space: normal; }
 .ag-here { flex: 0 1 auto; min-width: 0; }
 @container (max-width: 250px) { body.window .row.agent .ag-here { display: none; } }
@@ -1090,7 +1097,9 @@ body.window .row.agent .ag-cli:has(> .ag-ompold) { display: contents; }
 /* it takes the room left on the line and never asks for more: sized by
    its content, a long line pushed the CLI's part under the name */
 .ag-log { flex: 1 1 auto; width: 0; min-width: 0; max-width: 360px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; cursor: default; }
-body.window .row.agent .who .ag-cli:has(> .ag-log) { flex-grow: 1; }
+@supports selector(:has(*)) {
+  body.window .row.agent .who .ag-cli:has(> .ag-log) { flex-grow: 1; }
+}
 @container (max-width: 250px) { body.window .row.agent .ag-log { display: none; } }
 /* Update all (#727): a line above the list once two or more agents' CLIs
    are behind, its pill like a row's */
@@ -1428,7 +1437,9 @@ body.panel .row.pref.flash { border-radius: 10px; }
 .subscription-usage.slim .subscription-head > :is(.us-handle, .ic) { grid-area: 1 / 1; margin-left: -3px; }
 .subscription-usage.slim .subscription-head > b { grid-area: 1 / 2; }
 .subscription-usage.slim .subscription-head > .quota-acct-fold { grid-area: 1 / 3; }
-.subscription-usage.slim .subscription-account:has(> .quota-every) { flex-wrap: wrap; row-gap: 0; }
+@supports selector(:has(*)) {
+  .subscription-usage.slim .subscription-account:has(> .quota-every) { flex-wrap: wrap; row-gap: 0; }
+}
 .subscription-usage.slim .subscription-head > .quota-more { margin: -2px 0 -4px -7px; max-width: calc(100% + 7px); }
 .subscription-usage.slim .subscription-head > .us-more { position: absolute; grid-area: auto; top: 1px; right: 18px; margin: 0; }
 @media (hover: none) {
@@ -2441,7 +2452,9 @@ details.cx-part[open] > summary .cx-h { margin-bottom: 2px; }
 body .sess-pick.model-btn > .ic { width: 14px; height: 14px; } /* body: over a window row's own, which are bigger */
 .sess-pick.model-btn > .ic svg { opacity: 1; }
 .pop.proto-menu.sess-menu { width: 340px; max-height: min(360px, 70vh); overflow-y: auto; overscroll-behavior: contain; display: block; background: var(--card); }
-.pop.proto-menu.sess-menu:has(> .sc-top:first-child) { padding-top: 0; }
+@supports selector(:has(*)) {
+  .pop.proto-menu.sess-menu:has(> .sc-top:first-child) { padding-top: 0; }
+}
 .sess-menu > .pm-item + .pm-item { margin-top: 1px; }
 .sess-menu .pm-name, .sess-menu .pm-note { overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 .sess-menu .sc-top { position: sticky; top: 0; z-index: 1; padding: 4px 0 6px; background: var(--card); }
@@ -2835,8 +2848,10 @@ body.panel .profiles #save { height: 25px; } /* the field's: the line keeps its 
    row beside the name leaves it almost nothing or runs past the card:
    the rings go under the lines and wrap inside the card (#6674). An
    engine without :has() keeps them beside the name */
-.pq-card:has(> .pq-rings > .pq-ring:nth-child(6)) { grid-template-columns: minmax(0, 1fr); }
-.pq-card:has(> .pq-rings > .pq-ring:nth-child(6)) > .pq-rings { grid-row: auto; grid-column: 1 / -1; flex-wrap: wrap; gap: 8px 7px; margin-top: 2px; }
+@supports selector(:has(*)) {
+  .pq-card:has(> .pq-rings > .pq-ring:nth-child(6)) { grid-template-columns: minmax(0, 1fr); }
+  .pq-card:has(> .pq-rings > .pq-ring:nth-child(6)) > .pq-rings { grid-row: auto; grid-column: 1 / -1; flex-wrap: wrap; gap: 8px 7px; margin-top: 2px; }
+}
 /* Minimal (panelcompact.js, the foot's pill): an account's name, then a
    line a window, its name, meter, share and reset each a column of the
    card, so every meter starts and ends with the others */
@@ -3516,7 +3531,9 @@ body.window #view-providers .pv-sel { top: calc(var(--head-h, 0px) + var(--find-
 #view-providers .pv-ghead.dragging { border-radius: 6px; background: var(--card); box-shadow: 0 0 0 6px var(--card), 0 0 0 7px var(--line), 0 8px 20px 4px rgba(20, 22, 30, .12); }
 #view-providers.pv-lifting, #view-providers.pv-lifting :is(.pv-ggrip, .pv-ghead .fold) { cursor: var(--grabbing); user-select: none; -webkit-user-select: none; }
 #view-providers.pv-lifting .list { overflow: visible; }
-#view-providers.pv-lifting .list:not(:has(> :not(.dragging, [hidden]))) { border-color: transparent; background: none; }
+@supports selector(:has(*)) {
+  #view-providers.pv-lifting .list:not(:has(> :not(.dragging, [hidden]))) { border-color: transparent; background: none; }
+}
 #view-providers.pv-lifting :is(#pvGroups > *, #providers, #offHead, #offProviders, .list > .row.provider) { transition: transform .2s cubic-bezier(.23, 1, .32, 1); }
 #view-providers .pv-ghead.pv-drop .fold { background: var(--pill); color: var(--muted); }
 #view-providers .pv-slot { min-height: 0; padding: 0; border: 0; box-sizing: border-box; background: none; box-shadow: none; pointer-events: none; }
@@ -3596,7 +3613,8 @@ body.window #view-providers .pv-sel { top: calc(var(--head-h, 0px) + var(--find-
 .row.model .lib-switch.gw-agents i { width: 12px; height: 12px; }
 .row.model .lib-switch.gw-agents.on i { transform: translateX(12px); }
 .row.model .lib-switch.gw-agents[aria-disabled="true"] { cursor: default; }
-.row.model:hover .gw-agents, .row.model.selected .gw-agents, .row.model .gw-agents:focus-visible, .row.model.agents-off .gw-agents { opacity: 1; }
+.row.model:hover .gw-agents, .row.model.selected .gw-agents, .row.model.agents-off .gw-agents { opacity: 1; }
+.row.model .gw-agents:focus-visible { opacity: 1; }
 .row.model:is(:hover, .selected) .gw-agents[aria-disabled="true"] { opacity: .45; }
 .row.model.agents-off > :is(.ic, .who, .minfo) { opacity: .5; }
 @media (hover: none) { .row.model .gw-agents { opacity: 1; } .row.model .gw-agents[aria-disabled="true"] { opacity: .45; } }
@@ -3964,7 +3982,9 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .acc .rename-in { height: 24px; padding: 0 7px; font-size: 12.5px; max-width: 220px; min-width: 0; }
 .acc .key-note { flex: none; font-size: 11px; padding: calc(1px + var(--trim, 0px)) 6px; border-radius: 5px; color: var(--muted); background: var(--pill); border: 0; cursor: pointer; white-space: nowrap; transition: background .12s, color .12s; }
 .acc .key-note:hover { background: var(--pill-hover); color: var(--fg); }
-.accts .acc:has(.key-value-in) { flex-wrap: wrap; gap: 4px 6px; }
+@supports selector(:has(*)) {
+  .accts .acc:has(.key-value-in) { flex-wrap: wrap; gap: 4px 6px; }
+}
 .acc .key-value-in, .acc .key-name-in { width: 0; flex: 1 1 56px; min-width: 56px; max-width: 170px; }
 .acc .plan.mono { font-family: var(--code-font, var(--code)); font-size: 10.5px; }
 :where(html[data-fonts]) .acc .plan.mono { font-style: var(--code-style, inherit); font-weight: var(--code-weight, inherit); font-stretch: var(--code-stretch, 100%); }
@@ -4262,25 +4282,34 @@ body.masked .acc .plan.mono { background: transparent; padding-inline: 4px; }
   #gatewayKeys [data-key] > .amodels.asked { opacity: 1; }
   /* they come before the set badges and the tags, which stay together and
      where they are: among them, "3 sessions at once" slid 330px to the left */
-  body:not(.web) #gatewayKeys .acc:not(:has(> .key-limit, > .key-spend)) > .grow ~ :not(.amodels:not(.set)) { order: 1; }
+  @supports selector(:has(*)) {
+    body:not(.web) #gatewayKeys .acc:not(:has(> .key-limit, > .key-spend)) > .grow ~ :not(.amodels:not(.set)) { order: 1; }
+  }
   /* a row with a limit or a spend line wraps: its ⋯ keeps the end of the
      first line, and these badges the free end of that text's last line, on
      a line of no height (the row's padding takes back the gap). On a line
      of their own they left it empty at rest, or grew the row on hover */
   #gatewayKeys .acc.with-limit { padding-right: 39px; }
   #gatewayKeys .acc.with-limit > .gw-key-more { position: absolute; top: 5px; right: 8px; }
-  #gatewayKeys .acc:has(> .key-limit, > .key-spend) { padding-bottom: 2px; }
+  @supports selector(:has(*)) {
+    #gatewayKeys .acc:has(> .key-limit, > .key-spend) { padding-bottom: 2px; }
+  }
   #gatewayKeys .acc > :is(.key-limit, .key-spend) { flex-basis: calc(100% + 31px); margin-right: -31px; }
-  #gatewayKeys .acc:has(> .key-limit, > .key-spend)::after { content: ""; flex: 1 0 0px; }
-  #gatewayKeys .acc:has(> .key-limit, > .key-spend) > .amodels:not(.set) { order: 1; margin-block: -22px 2px; }
-  /* one there is no room for lies over the text while it has the keyboard
-     or its menu is open; the inner shadow is its ground */
-  #gatewayKeys .acc:has(> .key-limit, > .key-spend) > .amodels:not(.set, .fits):is(.open, .asked, :focus-visible) { position: absolute; right: 39px; bottom: 4px; margin: 0; box-shadow: inset 0 0 0 1px var(--line), inset 0 0 0 20px var(--pop-bg); }
+  @supports selector(:has(*)) {
+    #gatewayKeys .acc:has(> .key-limit, > .key-spend)::after { content: ""; flex: 1 0 0px; }
+    #gatewayKeys .acc:has(> .key-limit, > .key-spend) > .amodels:not(.set) { order: 1; margin-block: -22px 2px; }
+    /* one there is no room for lies over the text while it has the keyboard
+       or its menu is open; the inner shadow is its ground */
+    #gatewayKeys .acc:has(> .key-limit, > .key-spend) > .amodels:not(.set, .fits):is(.open, .asked) { position: absolute; right: 39px; bottom: 4px; margin: 0; box-shadow: inset 0 0 0 1px var(--line), inset 0 0 0 20px var(--pop-bg); }
+    #gatewayKeys .acc:has(> .key-limit, > .key-spend) > .amodels:not(.set, .fits):focus-visible { position: absolute; right: 39px; bottom: 4px; margin: 0; box-shadow: inset 0 0 0 1px var(--line), inset 0 0 0 20px var(--pop-bg); }
+  }
   /* one or two set badges are whole while the masked key can give way, to
      its first letters; more of them share with it */
   #gatewayKeys .acc > .plan { min-width: 44px; }
   #gatewayKeys .acc.with-limit > .plan { flex: 100000 0 44px; max-width: max-content; }
-  #gatewayKeys .acc:not(:has(> .amodels.set ~ .amodels.set ~ .amodels.set)) > .plan { flex-shrink: 100000; }
+  @supports selector(:has(*)) {
+    #gatewayKeys .acc:not(:has(> .amodels.set ~ .amodels.set ~ .amodels.set)) > .plan { flex-shrink: 100000; }
+  }
 }
 /* the key's name gives way last: "Work" was "W…" beside a whole masked key.
    The phone page has the name on a line of its own */
@@ -4330,7 +4359,8 @@ body:not(.web) #gatewayKeys .acc .rename { flex-shrink: .0001; max-width: max(30
 .color-pop .cp-grid { display: grid; grid-template-columns: repeat(var(--cols), 16px); gap: 5px; }
 .color-pop .swatch { position: relative; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent); cursor: default; outline: none; transition: transform .12s var(--ease-out); }
 .color-pop .swatch:active { transform: scale(.9); }
-.color-pop .swatch.on, .color-pop .swatch:focus-visible { box-shadow: 0 0 0 2px var(--pop-bg), 0 0 0 3.5px var(--fg); }
+.color-pop .swatch.on { box-shadow: 0 0 0 2px var(--pop-bg), 0 0 0 3.5px var(--fg); }
+.color-pop .swatch:focus-visible { box-shadow: 0 0 0 2px var(--pop-bg), 0 0 0 3.5px var(--fg); }
 @media (hover: hover) and (pointer: fine) { .color-pop .cp-grid .swatch:hover { transform: scale(1.15); } }
 .color-pop .cp-hex { display: flex; align-items: center; gap: 8px; padding: 0 8px; height: 30px; border-radius: 7px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); }
 .color-pop .cp-hex.bad { box-shadow: inset 0 0 0 1px var(--red); }
@@ -4447,7 +4477,9 @@ body.web .wall-folder > .wf-top { overflow-y: scroll; }
    pass under it, and the focus stepped down the list stops above it */
 .proto-menu .pm-item.pm-go { position: sticky; bottom: -4px; z-index: 1; margin-top: 4px; box-shadow: 0 -1px 0 var(--line-2); border-radius: 0 0 7px 7px; background: linear-gradient(var(--pop-bg), var(--pop-bg)), var(--card); }
 .proto-menu .pm-item.pm-go:hover, .proto-menu .pm-item.pm-go:focus { background: var(--pill); }
-.pop.proto-menu:has(> .pm-go) { scroll-padding-bottom: 40px; }
+@supports selector(:has(*)) {
+  .pop.proto-menu:has(> .pm-go) { scroll-padding-bottom: 40px; }
+}
 .proto-menu .pm-go .pm-name { color: var(--mark); font-weight: calc(600 + var(--ui-shift, 0)); }
 .proto-menu .pm-tick { width: 14px; height: 16px; flex: none; display: grid; place-items: center; color: var(--fg); }
 /* a menu of actions, where nothing is or can be ticked, keeps no room for
@@ -4495,7 +4527,8 @@ body.web .wall-folder > .wf-top { overflow-y: scroll; }
 .range-menu .rm-span.on { color: var(--fg); background: color-mix(in srgb, var(--accent) 18%, var(--pill)); }
 .range-menu .rm-pin { display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; border-radius: 6px; color: var(--faint); transition: color .15s ease, background-color .15s ease; }
 .range-menu .rm-pin.on { color: var(--muted); }
-.range-menu .rm-pin:is(:hover, :focus-visible) { color: var(--fg); background: var(--pill); }
+.range-menu .rm-pin:hover { color: var(--fg); background: var(--pill); }
+.range-menu .rm-pin:focus-visible { color: var(--fg); background: var(--pill); }
 .range-menu .rm-nav { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 4px; }
 .range-menu .rm-month { font-size: 12.5px; font-weight: calc(600 + var(--ui-shift, 0)); }
 .range-menu .rm-step { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
@@ -4751,7 +4784,8 @@ body.web .wall-folder > .wf-top { overflow-y: scroll; }
 #view-gateway .gw-kind .fold:disabled { cursor: default; background: none; }
 #view-gateway .gw-kind .gw-route { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; font: var(--code-style, normal) var(--code-weight, 400) 11px var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); color: var(--muted); user-select: text; -webkit-user-select: text; }
 #view-gateway .gw-kind .copy { flex: none; opacity: 0; }
-#view-gateway .gw-kind:hover .copy, #view-gateway .gw-kind .copy:focus-visible, #view-gateway .gw-kind .copy.done { opacity: 1; }
+#view-gateway .gw-kind:hover .copy, #view-gateway .gw-kind .copy.done { opacity: 1; }
+#view-gateway .gw-kind .copy:focus-visible { opacity: 1; }
 @media (hover: none) { #view-gateway .gw-kind .copy { opacity: 1; } }
 /* a row of the add sheet: an icon and a name, no frame; a row already
    added has a small green dot after its name rather than fading */
@@ -4783,7 +4817,9 @@ body.web .wall-folder > .wf-top { overflow-y: scroll; }
 .tile.two .ic { width: 22px; height: 22px; margin-top: 4px; }
 .tile .col { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .tile .sub { min-width: 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
-.sheet .grid:has(> .tile.two) { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; }
+@supports selector(:has(*)) {
+  .sheet .grid:has(> .tile.two) { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; }
+}
 .tile .have { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--green); }
 .tile .cnt { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Back to added providers pill at the Add sheet's leading edge */
@@ -4890,7 +4926,9 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .editor .proxy-row .proxy-saved { flex: 1 1 auto; min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 /* the address or saved proxy and their Test: none for Global proxy or Direct */
 .editor .proxy-row .proxy-at { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
-.editor .proxy-row .proxy-at:has(> input.proxy-url.off + .proxy-saved[hidden]) { display: none; }
+@supports selector(:has(*)) {
+  .editor .proxy-row .proxy-at:has(> input.proxy-url.off + .proxy-saved[hidden]) { display: none; }
+}
 .editor .proxy-row .proxy-test { flex: none; }
 .editor .proxy-pick .hint.err { color: var(--red); }
 .editor .acct-proxy .proxy-out { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
@@ -4916,7 +4954,8 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .proxy-form .proxy-members { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; }
 .proxy-member { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 4px 0 10px; border-radius: 8px; cursor: var(--grab); user-select: none; -webkit-user-select: none; }
 .proxy-member .grip { flex: none; width: 6px; height: 11px; margin-right: -4px; background: radial-gradient(circle, var(--muted) .9px, transparent 1.2px) 0 0 / 3px 3.75px; opacity: 0; transition: opacity .15s ease; }
-.proxy-member:is(:hover, .dragging, :focus-visible) .grip { opacity: 1; }
+.proxy-member:is(:hover, .dragging) .grip { opacity: 1; }
+.proxy-member:focus-visible .grip { opacity: 1; }
 @media (hover: none) { .proxy-member .grip { opacity: 1; } }
 .proxy-member .ix { flex: none; min-width: 16px; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
 .proxy-member .n { flex: 1 1 auto; min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
@@ -5102,11 +5141,13 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
    of their own, which the trim and padding drew as an oval and a sliver
    (CyberCaius on Discord). */
 @supports (text-box: trim-both cap alphabetic) {
-  .opt, .seg button, .cxpick, .text:not(:has(> *)), .mchip > :is(span:not([class]), .mtell), .acc .plan, .acc.add > .n, label.tick > span {
-    text-box: trim-both cap alphabetic; --trim: calc((1lh - 1cap) / 2);
+  @supports selector(:has(*)) {
+    .opt, .seg button, .cxpick, .text:not(:has(> *)), .mchip > :is(span:not([class]), .mtell), .acc .plan, .acc.add > .n, label.tick > span {
+      text-box: trim-both cap alphabetic; --trim: calc((1lh - 1cap) / 2);
+    }
+    /* its words in a block of their own, which a flex box doesn't give */
+    .text.action:not(:has(> *)) { display: inline-block; }
   }
-  /* its words in a block of their own, which a flex box doesn't give */
-  .text.action:not(:has(> *)) { display: inline-block; }
   /* words beside an icon or a box keep their line's height */
   .mchip > :is(span:not([class]), .mtell), .acc.add > .n, label.tick > span { padding-block: var(--trim); }
 }
@@ -5241,7 +5282,9 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 /* an address changed on its own row (decisionsurl.js): text as the others
    are till its pencil is pressed, then a field whose text starts there */
 .ep-at { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.ep-at:has(input) { flex: 1; }
+@supports selector(:has(*)) {
+  .ep-at:has(input) { flex: 1; }
+}
 /* a long refusal gives way: it was drawn over the pencil in a narrow window */
 .ep-at ~ .res.bad { flex-shrink: 1; min-width: 0; }
 .ep-at .unset { font-family: inherit; color: var(--muted); cursor: default; }
@@ -5431,7 +5474,9 @@ body:is(.mac, .web) .msheet { --msheet-pad: 24px; }
 :root[data-theme="dark"] .msheet { background: rgba(0, 0, 0, .45); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .msheet { background: rgba(0, 0, 0, .45); } }
 /* a redraw under it is no new content to show */
-.modal .dialog.swap:has(.msheet) { animation: none; }
+@supports selector(:has(*)) {
+  .modal .dialog.swap:has(.msheet) { animation: none; }
+}
 /* how the agents' lists will call them, and the setting that says so (#868) */
 .msuffix { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 2px 8px 4px; font-size: 12px; }
 .msuffix .hint { font-size: 11px; color: var(--faint); overflow-wrap: anywhere; }
@@ -5514,7 +5559,9 @@ body:is(.mac, .web) .msheet { --msheet-pad: 24px; }
 .editor .mname .msys textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .editor .mname label.tick { gap: 4px; }
 /* a level the model's API has no word for (modellimits.js), saying so */
-.editor .mname label.tick:has(> :disabled) { color: var(--muted); cursor: default; }
+@supports selector(:has(*)) {
+  .editor .mname label.tick:has(> :disabled) { color: var(--muted); cursor: default; }
+}
 .editor .mname label.tick > .hint { margin: 0; color: inherit; }
 .mname .text { flex: none; padding: calc(2px + var(--trim, 0px)) 7px; font-size: 11.5px; }
 
@@ -5850,7 +5897,11 @@ input.words.window-in { width: 96px; font-variant-numeric: tabular-nums; }
 :where(#syncList) .row.pref:not(.auto-backup) > .who { flex: 1 1 180px; }
 /* This computer: with a pointer only its short title is in sight, so its
    choices stay beside it while they fit */
-@media (hover: hover) { :where(#syncList) .row.pref > .who:has(> .sync-follows) { flex-basis: 110px; } }
+@media (hover: hover) {
+  @supports selector(:has(*)) {
+    :where(#syncList) .row.pref > .who:has(> .sync-follows) { flex-basis: 110px; }
+  }
+}
 :where(#syncList) .row.pref:not(.auto-backup) > .val { max-width: 100%; margin-left: auto; }
 :where(#syncList) .row.pref:not(.auto-backup) .segs { max-width: 100%; flex-wrap: wrap; }
 :where(#syncList) .row.pref:not(.auto-backup) .name { white-space: normal; overflow-wrap: anywhere; }
@@ -5876,8 +5927,10 @@ input.words.window-in { width: 96px; font-variant-numeric: tabular-nums; }
    sends, who the allow list lets in), a line with a button or link in
    it. A touch screen, with no hover, keeps them all. */
 @media (hover: hover) {
-  :is(#view-settings:not(.set-searching), .editor.roomy .prov-prefs) .row.pref > .who > .sub:not(.err, .bad, .say, .proxy-check, .lib-way, .image-gen-hidden, .model-ends, .sync-sign-in, .sync-sign-in-stay, .sync-parked, .no-names, .pv-hits, .feat-why, .vision-not-marked, .video-gen-how, .font-note, .acts, [role="status"], #proxySub, :has(> .warn)):not(#otelSessionsRow *, #allowList *, .disabled-model *) {
-    --hint: 1; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  @supports selector(:has(*)) {
+    :is(#view-settings:not(.set-searching), .editor.roomy .prov-prefs) .row.pref > .who > .sub:not(.err, .bad, .say, .proxy-check, .lib-way, .image-gen-hidden, .model-ends, .sync-sign-in, .sync-sign-in-stay, .sync-parked, .no-names, .pv-hits, .feat-why, .vision-not-marked, .video-gen-how, .font-note, .acts, [role="status"], #proxySub, :has(> .warn)):not(#otelSessionsRow *, #allowList *, .disabled-model *) {
+      --hint: 1; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+    }
   }
   /* the line held out of sight stays in its row's box: placed against the
      page it sat at the window's top-left, and a row opened far down
@@ -6383,7 +6436,9 @@ body.panel .modal { padding: 16px 12px; }
      to .prefs .val's 60% of it, four choices wrapped beside an empty half
      (rigentei on X). One too long for that too fills each of its lines, so
      none ends in a hole; on one line there is nothing to grow into. */
-  body.web .prefs .row.pref > .val:has(> .segs) { max-width: 100%; flex-wrap: wrap; row-gap: 6px; }
+  @supports selector(:has(*)) {
+    body.web .prefs .row.pref > .val:has(> .segs) { max-width: 100%; flex-wrap: wrap; row-gap: 6px; }
+  }
   body.web .row.pref .segs > .opt { flex: 1 1 auto; }
   /* what is typed beside a strip goes under it, not off the card */
   body.web .prefs .row.pref .compact-at { flex-wrap: wrap; }
@@ -6450,7 +6505,9 @@ body.panel .modal { padding: 16px 12px; }
   body.web textarea { font-size: 16px !important; } /* a box's own size out-ranks the line above */
   body.web .rate-win .rate-models { width: 100%; } /* at that size its hint needs the row */
   /* the row makes room for its field, which was drawn over the address above */
-  body.web .ep:has(input) { height: auto; }
+  @supports selector(:has(*)) {
+    body.web .ep:has(input) { height: auto; }
+  }
   body.web { --field-h: 44px; } /* the height above, for the names beside such a field */
   /* a field beside its Off/On keeps to the switch's height, .opt's 28px
      here and the .segs' 2px round it, not the 44px above ([type] outweighs
@@ -6469,7 +6526,9 @@ body.panel .modal { padding: 16px 12px; }
   body.web .editor .proxy-row { flex-wrap: wrap; }
   body.web .editor .proxy-row input.proxy-url { flex-basis: 100%; }
   /* a Custom address or saved proxy keeps its Test beside it, on a line of their own */
-  body.web .editor .proxy-row .proxy-at:has(> input.proxy-url:not(.off), > .proxy-saved:not([hidden])) { flex-basis: 100%; }
+  @supports selector(:has(*)) {
+    body.web .editor .proxy-row .proxy-at:has(> input.proxy-url:not(.off), > .proxy-saved:not([hidden])) { flex-basis: 100%; }
+  }
   body.web .editor .proxy-row .proxy-at > input.proxy-url { flex-basis: auto; }
   body.web .editor .bar { flex-wrap: wrap; }
   /* what goes to a second line stays at the right (weixinzhuyi on Discord: Save alone at the left) */
@@ -7115,13 +7174,17 @@ details.adv-fold { display: block; }
 .ag-st-t > .ag-stale-copy { white-space: nowrap; }
 .ag-st-t > .ag-stale-copy::before { content: " "; white-space: normal; word-spacing: 7px; }
 .ag-st-t > .ag-stale-copy .ag-quiet:first-child { margin-left: -6px; }
-.ag-st.why .ag-st-t:has(> .ag-stale-copy) { overflow: visible; }
+@supports selector(:has(*)) {
+  .ag-st.why .ag-st-t:has(> .ag-stale-copy) { overflow: visible; }
+}
 /* a phone's line can be shorter than the two (ja, de): they start under the
    words there, and one that doesn't fit goes under the other */
 @media (max-width: 480px) {
-  .ag-st-t > .ag-stale-copy:has(> :nth-child(2)) { display: flex; flex-wrap: wrap; margin-left: -10px; }
-  .ag-st-t > .ag-stale-copy:has(> :nth-child(2))::before { content: none; }
-  .ag-st-t > .ag-stale-copy:has(> :nth-child(2)) .ag-quiet { margin-left: 4px; }
+  @supports selector(:has(*)) {
+    .ag-st-t > .ag-stale-copy:has(> :nth-child(2)) { display: flex; flex-wrap: wrap; margin-left: -10px; }
+    .ag-st-t > .ag-stale-copy:has(> :nth-child(2))::before { content: none; }
+    .ag-st-t > .ag-stale-copy:has(> :nth-child(2)) .ag-quiet { margin-left: 4px; }
+  }
 }
 .ag-hint { font-size: 12px; color: var(--muted); }
 /* what an agent's last change said past the status line (agentnote.js):

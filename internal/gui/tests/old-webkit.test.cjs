@@ -9,8 +9,8 @@
 //   (16.4), decorators, import attributes, `using`;
 // - no built-in newer than it is used unless compat.js (loaded before the
 //   rest) fills it in;
-// - the styles have no :has() (15.4), :focus-visible only in rules of its
-//   own (a list with it and more drops them all before 15.4), no nesting, no dvh
+// - the styles guard :has() (15.4), :focus-visible only in rules of its
+//   own (a list with it and more drops them all before 15.4), no nesting, guarded dvh
 //   units, and container queries, subgrid and a color-mix() custom property
 //   only with an @supports fallback in the same file;
 // - in WebKit with those built-ins taken away, the panel and the window
@@ -227,12 +227,40 @@ test("compat.js is the first of the page's own scripts", async () => {
   for (const f of await scripts()) if (!lazy.has(f) && !["webfonts.js", "cfgblocked.js", "signsheets.js", "ruleedit.js", "ratewindows.js", "traywindows.js", "autoresetown.js", "registry.js", "navlamp.js", "whatsnew.js", "claudemode.js", "ctxtext.js", "resetask.js", "wallfolder.js", "quotaall.js", "quotatable.js", "quitask.js", "checkinnow.js", "proxies.js", "autobackup.js", "scrollends.js", "profilerename.js", "settingshints.js", "keyspend.js", "syncfiles.js", "agentcompact.js", "agentwindow.js", "balfound.js", "passerrors.js", "tlscerts.js", "keybalance.js", "modellimits.js", "notices.js", "videogen.js", "provlinks.js", "setfeats.js", "pageshare.js", "panelfirst.js", "panelarrange.js", "modelfind.js", "agentsmanager.js", "agentsuffix.js", "phonetabs.js", "pluginmd.js", "bark.js", "acctexport.js", "plugincounts.js", "navicons.js", "autoswitchtip.js", "codexprojects.js", "pipecheck.js", "relaycheck.js", "addfloat.js", "plugingrid.js", "plugininstalled.js", "rotfig.js", "ompadvisor.js", "kimisub.js", "agentspeed.js", "claudemagpie.js", "keyrates.js", "maximages.js", "qianwenplan.js", "qianfanplan.js", "agymove.js", "updatetrust.js", "currencyprefs.js", "appearance.js", "mirroredit.js", "navorder.js", "instancename.js", "tzshim.js", "passkeys.js", "vendor/temml/temml.min.js"].includes(f)) assert(all.includes(f), f + " is not loaded by index.html, and no script imports it");
 });
 
+// Only the feature positively tested by an exact @supports query is
+// safe inside it. Leave every other check in force, including checks
+// after the group and in negative queries. Nested groups fail closed.
+const guards = [
+  [":has(", /@supports selector\(:has\(\*\)\)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g],
+  ["100dvh", /@supports \(height: 100dvh\)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g],
+];
+function unguarded(css, re) {
+  const groups = guards.flatMap(([feature, query]) =>
+    [...css.matchAll(query)].map((m) => ({ feature, start: m.index, end: m.index + m[0].length })));
+  return [...css.matchAll(re)].filter((m) =>
+    !groups.some((g) => m[0] === g.feature && m.index >= g.start && m.index < g.end));
+}
+
+test("unsupported selectors and lengths must be inside their own feature query", () => {
+  const rule = ".row:has(.item) { height: 100dvh; }";
+  const unsupported = (q) => unguarded("@supports " + q + " { " + rule + " } " + rule, /:has\(|100dvh/g).map((m) => m[0]);
+  assert.deepEqual(unsupported("selector(:has(*))"), ["100dvh", ":has(", "100dvh"]);
+  assert.deepEqual(unsupported("(height: 100dvh)"), [":has(", ":has(", "100dvh"]);
+  for (const q of ["not selector(:has(*))", "selector(:has(*)) or (color: red)", "(display: flex)"]) {
+    assert.deepEqual(unsupported(q).slice(-4), [":has(", "100dvh", ":has(", "100dvh"]);
+  }
+});
+
 test("the styles hold up in Safari 15.0", async () => {
   const bad = [];
   for (const f of await styles()) {
     const css = (await read(f)).replace(/\/\*[\s\S]*?\*\//g, "");
+    if (f === "app.css") {
+      const menu = css.indexOf("@supports (height: 100dvh)");
+      if (menu >= 0) assert.match(css.slice(0, menu), /\.nav-more-menu\s*\{[^}]*max-height:[^;}]*100vh\b/);
+    }
     const lineOf = (i) => css.slice(0, i).split("\n").length;
-    const each = (re, what) => { for (const m of css.matchAll(re)) bad.push(`${f}:~${lineOf(m.index)} ${what}: ${m[0].trim().slice(0, 90)}`); };
+    const each = (re, what) => { for (const m of unguarded(css, re)) bad.push(`${f}:~${lineOf(m.index)} ${what}: ${m[0].trim().slice(0, 90)}`); };
     each(/:has\(/g, ":has() (Safari 15.4)");
     each(/[\d.]+(dvh|svh|lvh|dvw|svw|lvw)\b/g, "dynamic viewport units (Safari 15.4)");
     each(/[^{}]*&[^{}]*\{/g, "nesting (Safari 16.5)");
