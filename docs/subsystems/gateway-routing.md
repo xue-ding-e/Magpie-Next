@@ -8,7 +8,9 @@ Responses history can carry another account's encrypted reasoning and
 compaction, and Codex's output token replay can also seal messages, function
 calls and searches. A refusal naming an input item is handled before any
 whole-history fallback: only the named reasoning or foreign compaction is
-removed; a named message or call keeps its contents, ids and arguments, losing
+removed. A named Magpie compaction becomes its readable summary when no
+native checkpoint protects it (TestRefusedMagpieCompactionGoesAsText).
+A named message or call keeps its contents, ids and arguments, losing
 only `encrypted_content`. Other items, including the target account's own
 reasoning, stay as sent. An item-not-found refusal still removes only that
 item. A named item absent from the input causes no unrelated history to be

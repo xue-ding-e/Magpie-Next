@@ -8,8 +8,8 @@ import "encoding/json"
 // upstream b59e4b747, #3887) over the helpers this tree has.
 
 // withoutNamedSeal repairs only the item the vendor identified. Reasoning
-// and compaction have no usable plaintext fallback, so they go whole; a
-// message or call keeps its identity and contents, losing only its seal.
+// and foreign compactions go whole. A local compaction keeps its summary
+// through withoutItem. A message or call loses only its seal.
 // A native checkpoint is never removed to repair another account's turn.
 func withoutNamedSeal(body []byte, id string, keepCompaction bool) ([]byte, bool) {
 	var q map[string]json.RawMessage
@@ -30,6 +30,9 @@ func withoutNamedSeal(body []byte, id string, keepCompaction bool) ([]byte, bool
 			if sealedKinds[item.Type] {
 				if item.Type != "reasoning" && keepCompaction {
 					return nil, false
+				}
+				if item.Type == "compaction" {
+					return withoutItem(body, id)
 				}
 				changed = true
 				continue
